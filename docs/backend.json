@@ -43,10 +43,6 @@
       "type": "object",
       "description": "Represents a directory within the NubeEquipo file system, allowing users to organize their files hierarchically.",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique identifier for the Folder entity."
-        },
         "name": {
           "type": "string",
           "description": "The name of the folder."
@@ -56,7 +52,10 @@
           "description": "Reference to the User who owns this folder. (Relationship: User 1:N Folder)"
         },
         "parentId": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Optional reference to the parent Folder's ID, if this folder is nested. Null for root folders. (Relationship: Folder 1:N Folder - self-referencing)"
         },
         "createdAt": {
@@ -71,7 +70,6 @@
         }
       },
       "required": [
-        "id",
         "name",
         "ownerId",
         "createdAt",
@@ -82,12 +80,8 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "title": "File",
       "type": "object",
-      "description": "Represents a logical file entry in the NubeEquipo system, which can have multiple versions.",
+      "description": "Represents a logical file entry in the NubeEquipo system.",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique identifier for the File entity."
-        },
         "name": {
           "type": "string",
           "description": "The user-facing name of the file (e.g., 'document.pdf')."
@@ -97,12 +91,11 @@
           "description": "Reference to the User who owns this file. (Relationship: User 1:N File)"
         },
         "folderId": {
-          "type": "string",
-          "description": "Reference to the Folder where this file is located. (Relationship: Folder 1:N File)"
-        },
-        "latestFileVersionId": {
-          "type": "string",
-          "description": "Reference to the ID of the latest or currently active version of this file. (Relationship: File 1:1 FileVersion)"
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reference to the Folder where this file is located. Null for root files."
         },
         "createdAt": {
           "type": "string",
@@ -111,73 +104,30 @@
         },
         "updatedAt": {
           "type": "string",
-          "description": "Timestamp indicating the last time this file's metadata or latest version was updated.",
+          "description": "Timestamp indicating the last time this file's metadata was updated.",
           "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "ownerId",
-        "folderId",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
-    "FileVersion": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "title": "FileVersion",
-      "type": "object",
-      "description": "Represents a specific version of a file, storing details about the actual stored data and its metadata.",
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique identifier for the FileVersion entity."
         },
-        "fileId": {
-          "type": "string",
-          "description": "Reference to the logical File entity this version belongs to. (Relationship: File 1:N FileVersion)"
-        },
-        "versionNumber": {
+        "sizeBytes": {
           "type": "number",
-          "description": "The sequential version number for this file (e.g., 1, 2, 3)."
-        },
-        "originalFileName": {
-          "type": "string",
-          "description": "The full original name of the file when this version was uploaded (e.g., 'document_v1.pdf')."
-        },
-        "fileSizeKb": {
-          "type": "number",
-          "description": "The size of this specific file version in kilobytes (KB)."
+          "description": "The size of the file in bytes."
         },
         "mimeType": {
           "type": "string",
           "description": "The MIME type of the file (e.g., 'application/pdf', 'image/jpeg')."
         },
-        "storageReference": {
+        "storagePath": {
           "type": "string",
-          "description": "A unique reference or path to where the actual file data is stored in the underlying storage system (e.g., S3 URL, object key)."
-        },
-        "uploadedAt": {
-          "type": "string",
-          "description": "Timestamp indicating when this specific file version was uploaded.",
-          "format": "date-time"
-        },
-        "uploadedById": {
-          "type": "string",
-          "description": "Reference to the User who uploaded this file version. (Relationship: User 1:N FileVersion)"
+          "description": "The path to the file in Firebase Storage."
         }
       },
       "required": [
-        "id",
-        "fileId",
-        "versionNumber",
-        "originalFileName",
-        "fileSizeKb",
+        "name",
+        "ownerId",
+        "createdAt",
+        "updatedAt",
+        "sizeBytes",
         "mimeType",
-        "storageReference",
-        "uploadedAt",
-        "uploadedById"
+        "storagePath"
       ]
     },
     "SharedItem": {
@@ -293,30 +243,6 @@
             {
               "name": "fileId",
               "description": "The unique identifier for the specific file."
-            }
-          ]
-        }
-      },
-      {
-        "path": "/users/{userId}/files/{fileId}/versions/{versionId}",
-        "definition": {
-          "entityName": "FileVersion",
-          "schema": {
-            "$ref": "#/backend/entities/FileVersion"
-          },
-          "description": "Stores specific versions for a file owned by a user. The `uploadedById` field within each document must match the `{userId}` in the path and `fileId` must match the parent `{fileId}` for authorization independence. This allows for version history while maintaining strong ownership rules.",
-          "params": [
-            {
-              "name": "userId",
-              "description": "The unique identifier of the user who owns the parent file and uploaded this version."
-            },
-            {
-              "name": "fileId",
-              "description": "The unique identifier of the parent file to which this version belongs."
-            },
-            {
-              "name": "versionId",
-              "description": "The unique identifier for this specific file version."
             }
           ]
         }

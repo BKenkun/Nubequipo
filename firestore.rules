@@ -22,9 +22,9 @@ service cloud.firestore {
      * - Deletes and updates require the document to exist, preventing errors.
      *
      * Denormalization for Authorization: The rules rely on denormalized
-     * ownership fields like `ownerId` and `uploadedById` on every document
-     * within the /users/{userId} tree. This allows for fast, simple, and
-     * non-billable ownership checks without needing to read parent documents.
+     * ownership fields like `ownerId` on every document within the /users/{userId}
+     * tree. This allows for fast, simple, and non-billable ownership checks
+     * without needing to read parent documents.
      *
      * CRITICAL NOTE on Sharing: The current data model, with a separate
      * /sharedItems collection using random IDs, makes it impossible for
@@ -121,27 +121,8 @@ service cloud.firestore {
                     && request.resource.data.ownerId == userId;
       allow update: if isExistingOwner(userId)
                     && isImmutable('ownerId')
-                    && isImmutable('createdAt');
-      allow delete: if isExistingOwner(userId);
-    }
-
-    /**
-     * @description Rules for specific versions of a user's file.
-     * @path /users/{userId}/files/{fileId}/versions/{versionId}
-     * @allow (create) An owner creating a new version for their own file.
-     * @deny (delete) A different user trying to delete a file version.
-     * @principle Ensures path and data integrity for nested resources.
-     */
-    match /users/{userId}/files/{fileId}/versions/{versionId} {
-      allow get: if isOwner(userId);
-      allow list: if isOwner(userId);
-      allow create: if isOwner(userId)
-                    && request.resource.data.uploadedById == userId
-                    && request.resource.data.fileId == fileId;
-      allow update: if isExistingOwner(userId)
-                    && isImmutable('fileId')
-                    && isImmutable('uploadedById')
-                    && isImmutable('uploadedAt');
+                    && isImmutable('createdAt')
+                    && isImmutable('storagePath');
       allow delete: if isExistingOwner(userId);
     }
 
