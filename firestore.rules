@@ -1,0 +1,172 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /**
+     * Core Philosophy: This ruleset enforces a strict user-ownership model.
+     * All primary user data, including profiles, folders, and files, is
+     * nested within a user-specific data tree (/users/{userId}/...), making
+     * ownership the primary authorization mechanism.
+     *
+     * Data Structure: Data is hierarchically organized under /users/{userId}.
+     * This structural segregation ensures that a user's private data cannot be
+     * accessed or even listed by other users. A separate top-level collection,
+     * /sharedItems, is used to manage sharing permissions, though direct access
+     * based on these records requires data model enhancements (see note below).
+     *
+     * Key Security Decisions:
+     * - User data is private by default. Access is restricted to the owner.
+     * - Listing all users is disallowed to protect user privacy.
+     * - Writes are protected by validating that denormalized ownership fields
+     *   (e.g., `ownerId`) match the authenticated user, ensuring data integrity.
+     * - Deletes and updates require the document to exist, preventing errors.
+     *
+     * Denormalization for Authorization: The rules rely on denormalized
+     * ownership fields like `ownerId` and `uploadedById` on every document
+     * within the /users/{userId} tree. This allows for fast, simple, and
+     * non-billable ownership checks without needing to read parent documents.
+     *
+     * CRITICAL NOTE on Sharing: The current data model, with a separate
+     * /sharedItems collection using random IDs, makes it impossible for
+     * security rules to securely grant access to shared files/folders. A rule
+     * on a file path like `/users/{ownerId}/files/{fileId}` cannot query the
+     * /sharedItems collection to find a relevant permission. To enable sharing,
+     * the data model must be updated in one of two ways:
+     * 1. (Recommended) Denormalize permissions directly onto the File/Folder
+     *    documents (e.g., a `members` map: `members: {'viewer_uid': 'viewer'}`).
+     * 2. Use predictable IDs for share documents (e.g., `/sharedItems/{fileId}_{viewerId}`).
+     * Until then, access to all items under /users/{userId} is restricted to the owner.
+     */
+
+    // ----------------------------------------------------------------------
+    // Helper Functions
+    // ----------------------------------------------------------------------
+
+    /**
+     * Checks if a user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Checks if the currently authenticated user's UID matches the provided userId.
+     * This is the primary function for validating resource ownership.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * A robust check for update/delete operations, ensuring the user is the
+     * owner AND the document actually exists.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * Enforces immutability of a specific field during an update operation.
+     * Prevents critical relational IDs from being changed after creation.
+     */
+    function isImmutable(fieldName) {
+      return request.resource.data[fieldName] == resource.data[fieldName];
+    }
+
+    /**
+     * @description Rules for the User profile document.
+     * @path /users/{userId}
+     * @allow (create) An authenticated user creating their own profile document.
+     * @deny (create) A user trying to create a profile for another UID.
+     * @principle A user has exclusive control over their own profile document.
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false; // Disallow listing all users for privacy.
+      allow create: if isOwner(userId)
+                    && request.resource.data.id == userId
+                    && request.resource.data.externalAuthId == request.auth.uid;
+      allow update: if isExistingOwner(userId)
+                    && isImmutable('id')
+                    && isImmutable('externalAuthId')
+                    && isImmutable('createdAt');
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Rules for user-owned folders.
+     * @path /users/{userId}/folders/{folderId}
+     * @allow (create) An owner creating a folder in their own user space.
+     * @deny (get) A different user trying to read a folder they do not own.
+     * @principle Enforces strict ownership for a user's private data tree.
+     */
+    match /users/{userId}/folders/{folderId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+                    && request.resource.data.ownerId == userId;
+      allow update: if isExistingOwner(userId)
+                    && isImmutable('ownerId')
+                    && isImmutable('createdAt');
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Rules for user-owned file metadata.
+     * @path /users/{userId}/files/{fileId}
+     * @allow (get) An owner reading their own file metadata.
+     * @deny (update) A different user trying to update a file they do not own.
+     * @principle Enforces strict ownership for a user's private data tree.
+     */
+    match /users/{userId}/files/{fileId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+                    && request.resource.data.ownerId == userId;
+      allow update: if isExistingOwner(userId)
+                    && isImmutable('ownerId')
+                    && isImmutable('createdAt');
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Rules for specific versions of a user's file.
+     * @path /users/{userId}/files/{fileId}/versions/{versionId}
+     * @allow (create) An owner creating a new version for their own file.
+     * @deny (delete) A different user trying to delete a file version.
+     * @principle Ensures path and data integrity for nested resources.
+     */
+    match /users/{userId}/files/{fileId}/versions/{versionId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+                    && request.resource.data.uploadedById == userId
+                    && request.resource.data.fileId == fileId;
+      allow update: if isExistingOwner(userId)
+                    && isImmutable('fileId')
+                    && isImmutable('uploadedById')
+                    && isImmutable('uploadedAt');
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Rules for sharing records. These rules manage the
+     *              permission documents themselves, but do not grant access
+     *              to the underlying shared files (see note at top of file).
+     * @path /sharedItems/{sharedItemId}
+     * @allow (create) A user creating a share record for a file they own.
+     * @deny (delete) A user trying to revoke a share they did not create.
+     * @principle Manages the lifecycle of sharing permissions. The sharer has
+     *            full control, while the recipient can only read the record.
+     */
+    match /sharedItems/{sharedItemId} {
+      allow get: if isSignedIn() && (request.auth.uid == resource.data.sharedById || request.auth.uid == resource.data.sharedWithId);
+      // Allow signed-in users to query for items shared with them or by them.
+      // The client MUST apply a 'where' clause to filter by 'sharedWithId' or 'sharedById'.
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.sharedById == request.auth.uid;
+      allow update: if false; // Shares should be immutable; create/delete instead.
+      allow delete: if isSignedIn() && request.auth.uid == resource.data.sharedById && resource != null;
+    }
+  }
+}

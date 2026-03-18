@@ -1,0 +1,359 @@
+{
+  "entities": {
+    "User": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "User",
+      "type": "object",
+      "description": "Represents a user of the NubeEquipo application, holding their profile information and storage metrics. This entity is linked to an external authentication system.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the User entity."
+        },
+        "externalAuthId": {
+          "type": "string",
+          "description": "Identifier from the external authentication system, linking this user profile to an authenticated identity."
+        },
+        "username": {
+          "type": "string",
+          "description": "The display name for the user within the application."
+        },
+        "email": {
+          "type": "string",
+          "description": "The user's email address, used for communication and identification.",
+          "format": "email"
+        },
+        "storageLimitMb": {
+          "type": "number",
+          "description": "The maximum allowed storage space for the user in megabytes (MB)."
+        },
+        "storageUsedMb": {
+          "type": "number",
+          "description": "The current amount of storage space used by the user in megabytes (MB)."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp indicating when the user profile was created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp indicating the last time the user profile was updated.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "externalAuthId",
+        "username",
+        "email",
+        "storageLimitMb",
+        "storageUsedMb",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Folder": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Folder",
+      "type": "object",
+      "description": "Represents a directory within the NubeEquipo file system, allowing users to organize their files hierarchically.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Folder entity."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of the folder."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Reference to the User who owns this folder. (Relationship: User 1:N Folder)"
+        },
+        "parentId": {
+          "type": "string",
+          "description": "Optional reference to the parent Folder's ID, if this folder is nested. Null for root folders. (Relationship: Folder 1:N Folder - self-referencing)"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp indicating when the folder was created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp indicating the last time the folder's metadata was updated.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "File": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "File",
+      "type": "object",
+      "description": "Represents a logical file entry in the NubeEquipo system, which can have multiple versions.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the File entity."
+        },
+        "name": {
+          "type": "string",
+          "description": "The user-facing name of the file (e.g., 'document.pdf')."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Reference to the User who owns this file. (Relationship: User 1:N File)"
+        },
+        "folderId": {
+          "type": "string",
+          "description": "Reference to the Folder where this file is located. (Relationship: Folder 1:N File)"
+        },
+        "latestFileVersionId": {
+          "type": "string",
+          "description": "Reference to the ID of the latest or currently active version of this file. (Relationship: File 1:1 FileVersion)"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp indicating when the file entry was initially created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp indicating the last time this file's metadata or latest version was updated.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "ownerId",
+        "folderId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FileVersion": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "FileVersion",
+      "type": "object",
+      "description": "Represents a specific version of a file, storing details about the actual stored data and its metadata.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the FileVersion entity."
+        },
+        "fileId": {
+          "type": "string",
+          "description": "Reference to the logical File entity this version belongs to. (Relationship: File 1:N FileVersion)"
+        },
+        "versionNumber": {
+          "type": "number",
+          "description": "The sequential version number for this file (e.g., 1, 2, 3)."
+        },
+        "originalFileName": {
+          "type": "string",
+          "description": "The full original name of the file when this version was uploaded (e.g., 'document_v1.pdf')."
+        },
+        "fileSizeKb": {
+          "type": "number",
+          "description": "The size of this specific file version in kilobytes (KB)."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "The MIME type of the file (e.g., 'application/pdf', 'image/jpeg')."
+        },
+        "storageReference": {
+          "type": "string",
+          "description": "A unique reference or path to where the actual file data is stored in the underlying storage system (e.g., S3 URL, object key)."
+        },
+        "uploadedAt": {
+          "type": "string",
+          "description": "Timestamp indicating when this specific file version was uploaded.",
+          "format": "date-time"
+        },
+        "uploadedById": {
+          "type": "string",
+          "description": "Reference to the User who uploaded this file version. (Relationship: User 1:N FileVersion)"
+        }
+      },
+      "required": [
+        "id",
+        "fileId",
+        "versionNumber",
+        "originalFileName",
+        "fileSizeKb",
+        "mimeType",
+        "storageReference",
+        "uploadedAt",
+        "uploadedById"
+      ]
+    },
+    "SharedItem": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "SharedItem",
+      "type": "object",
+      "description": "Manages sharing permissions for files and folders between users.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the SharedItem entity."
+        },
+        "sharedById": {
+          "type": "string",
+          "description": "Reference to the User who initiated the sharing action. (Relationship: User 1:N SharedItem)"
+        },
+        "sharedWithId": {
+          "type": "string",
+          "description": "Reference to the User with whom the item is shared. (Relationship: User 1:N SharedItem)"
+        },
+        "entityId": {
+          "type": "string",
+          "description": "Reference to the ID of the File or Folder being shared."
+        },
+        "entityType": {
+          "type": "string",
+          "description": "Indicates whether the shared item is a 'File' or a 'Folder'.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "permissionLevel": {
+          "type": "string",
+          "description": "The level of access granted to the shared user (e.g., 'view', 'download').",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sharedAt": {
+          "type": "string",
+          "description": "Timestamp indicating when the item was shared.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "sharedById",
+        "sharedWithId",
+        "entityId",
+        "entityType",
+        "permissionLevel",
+        "sharedAt"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}",
+        "definition": {
+          "entityName": "User",
+          "schema": {
+            "$ref": "#/backend/entities/User"
+          },
+          "description": "Stores individual user profiles. The document ID `{userId}` must match the `request.auth.uid` of the authenticated user. Includes essential user profile information and storage metrics.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user, matching their authentication UID."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/folders/{folderId}",
+        "definition": {
+          "entityName": "Folder",
+          "schema": {
+            "$ref": "#/backend/entities/Folder"
+          },
+          "description": "Stores folders owned by a specific user. The `ownerId` field within each document must match the `{userId}` in the path for authorization independence. This structure enables clear ownership-based security rules and secure list operations.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user who owns this folder."
+            },
+            {
+              "name": "folderId",
+              "description": "The unique identifier for the specific folder."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/files/{fileId}",
+        "definition": {
+          "entityName": "File",
+          "schema": {
+            "$ref": "#/backend/entities/File"
+          },
+          "description": "Stores file metadata owned by a specific user. The `ownerId` field within each document must match the `{userId}` in the path for authorization independence. This enables clear ownership-based security rules and secure list operations.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user who owns this file."
+            },
+            {
+              "name": "fileId",
+              "description": "The unique identifier for the specific file."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/files/{fileId}/versions/{versionId}",
+        "definition": {
+          "entityName": "FileVersion",
+          "schema": {
+            "$ref": "#/backend/entities/FileVersion"
+          },
+          "description": "Stores specific versions for a file owned by a user. The `uploadedById` field within each document must match the `{userId}` in the path and `fileId` must match the parent `{fileId}` for authorization independence. This allows for version history while maintaining strong ownership rules.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user who owns the parent file and uploaded this version."
+            },
+            {
+              "name": "fileId",
+              "description": "The unique identifier of the parent file to which this version belongs."
+            },
+            {
+              "name": "versionId",
+              "description": "The unique identifier for this specific file version."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/sharedItems/{sharedItemId}",
+        "definition": {
+          "entityName": "SharedItem",
+          "schema": {
+            "$ref": "#/backend/entities/SharedItem"
+          },
+          "description": "Manages sharing permissions for files and folders. This top-level collection centralizes sharing logic, with `sharedById`, `sharedWithId`, `entityId`, `entityType`, and `permissionLevel` fields explicitly defining access. This is critical for authorization independence, allowing security rules to check sharing permissions directly without relying on hierarchical parent reads.",
+          "params": [
+            {
+              "name": "sharedItemId",
+              "description": "The unique identifier for the sharing record."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "The recommended Firestore structure for NubeEquipo prioritizes Authorization Independence and Query-Aware Permissions (QAPs) by leveraging path-based ownership and strategic denormalization. Each user's primary data (profile, folders, files, file versions) resides within a dedicated hierarchical path, `/users/{userId}/...`. This ensures that access to these core entities is primarily controlled by matching `request.auth.uid` with the `{userId}` wildcard in the path. Crucially, every document within these user-owned subcollections (Folder, File, FileVersion) also includes an explicit `ownerId` or `uploadedById` field that *must* match the `{userId}` from its path. This denormalization eliminates the need for expensive and non-atomic `get()` operations in security rules to ascertain ownership, fulfilling the Authorization Independence mandate. For example, a rule for a file might be `allow read: if request.auth.uid == userId && resource.data.ownerId == userId;`. The `SharedItem` collection (`/sharedItems/{sharedItemId}`) is a top-level collection designed to manage collaborative access. Each `SharedItem` document explicitly records the `sharedById`, `sharedWithId`, `entityId` (of the file or folder), `entityType`, and `permissionLevel`. This collection acts as the central, denormalized authorization context for shared resources. When a user attempts to access a file or folder they do not own, the security rules will query the `sharedItems` collection to find a matching permission entry. This approach ensures that all necessary authorization information is either directly on the document being accessed or is efficiently queryable from a sibling collection without complex hierarchical lookups. This also enables QAPs for shared items: users can list all items shared *with* them by querying `sharedItems` where `sharedWithId == request.auth.uid`, or items *they have shared* by querying `sharedItems` where `sharedById == request.auth.uid`. For user-owned data, `list` operations are inherently secure as they are restricted to the user's specific path, preventing unauthorized discovery of other users' private data. The structure also adheres to Structural Segregation by keeping all documents within a collection having homogeneous security postures (e.g., all folders under `/users/{userId}/folders` are owned by `userId`). Standardized fields like `ownerId` and descriptive wildcards enhance clarity and debuggability."
+  }
+}
