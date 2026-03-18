@@ -83,12 +83,8 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isOwner(userId);
       allow list: if false; // Disallow listing all users for privacy.
-      allow create: if isOwner(userId)
-                    && request.resource.data.id == userId
-                    && request.resource.data.externalAuthId == request.auth.uid;
+      allow create: if isOwner(userId) && request.resource.data.username != null;
       allow update: if isExistingOwner(userId)
-                    && isImmutable('id')
-                    && isImmutable('externalAuthId')
                     && isImmutable('createdAt');
       allow delete: if isExistingOwner(userId);
     }

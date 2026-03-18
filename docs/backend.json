@@ -4,24 +4,11 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "title": "User",
       "type": "object",
-      "description": "Represents a user of the NubeEquipo application, holding their profile information and storage metrics. This entity is linked to an external authentication system.",
+      "description": "Represents a user of the NubeEquipo application, holding their profile information and storage metrics.",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique identifier for the User entity."
-        },
-        "externalAuthId": {
-          "type": "string",
-          "description": "Identifier from the external authentication system, linking this user profile to an authenticated identity."
-        },
         "username": {
           "type": "string",
           "description": "The display name for the user within the application."
-        },
-        "email": {
-          "type": "string",
-          "description": "The user's email address, used for communication and identification.",
-          "format": "email"
         },
         "storageLimitMb": {
           "type": "number",
@@ -43,10 +30,7 @@
         }
       },
       "required": [
-        "id",
-        "externalAuthId",
         "username",
-        "email",
         "storageLimitMb",
         "storageUsedMb",
         "createdAt",

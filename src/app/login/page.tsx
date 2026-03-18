@@ -13,16 +13,41 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Logo } from '@/components/icons';
+import { useAuth, useUser } from '@/firebase';
+import { initiateEmailSignIn } from '@/firebase/non-blocking-login';
+import { useEffect } from 'react';
+import { useToast } from '@/hooks/use-toast';
 
 export default function LoginPage() {
   const router = useRouter();
+  const auth = useAuth();
+  const { user, isUserLoading } = useUser();
+  const { toast } = useToast();
 
-  const handleLogin = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (user && !isUserLoading) {
+      router.push('/dashboard');
+    }
+  }, [user, isUserLoading, router]);
+
+  const handleLogin = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    // Here you would typically handle authentication
-    // For this mock, we'll just redirect to the dashboard
-    router.push('/dashboard');
+    const email = e.currentTarget.email.value;
+    const password = e.currentTarget.password.value;
+    initiateEmailSignIn(auth, email, password)
+        .catch(error => {
+            console.error(error);
+            toast({
+                variant: 'destructive',
+                title: 'Failed to login.',
+                description: error.message,
+            });
+        });
   };
+
+  if (isUserLoading || user) {
+    return null; // Or a loading spinner
+  }
 
   return (
     <div className="flex min-h-screen w-full items-center justify-center bg-background px-4">
@@ -42,6 +67,7 @@ export default function LoginPage() {
               <Label htmlFor="email">Email</Label>
               <Input
                 id="email"
+                name="email"
                 type="email"
                 placeholder="m@example.com"
                 required
@@ -57,7 +83,7 @@ export default function LoginPage() {
                   Forgot your password?
                 </Link>
               </div>
-              <Input id="password" type="password" required />
+              <Input id="password" name="password" type="password" required />
             </div>
             <Button type="submit" className="w-full">
               Login

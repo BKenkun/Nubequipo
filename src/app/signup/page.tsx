@@ -13,16 +13,63 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Logo } from '@/components/icons';
+import { useAuth, useFirestore, useUser } from '@/firebase';
+import { initiateEmailSignUp } from '@/firebase/non-blocking-login';
+import { useEffect } from 'react';
+import { updateProfile } from 'firebase/auth';
+import { doc } from 'firebase/firestore';
+import { setDocumentNonBlocking } from '@/firebase/non-blocking-updates';
+import { useToast } from '@/hooks/use-toast';
 
 export default function SignupPage() {
   const router = useRouter();
+  const auth = useAuth();
+  const firestore = useFirestore();
+  const { user, isUserLoading } = useUser();
+  const { toast } = useToast();
 
-  const handleSignup = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (user && !isUserLoading) {
+      router.push('/dashboard');
+    }
+  }, [user, isUserLoading, router]);
+
+  const handleSignup = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    // Here you would typically handle user registration
-    // For this mock, we'll just redirect to the dashboard
-    router.push('/dashboard');
+    const fullName = e.currentTarget['full-name'].value;
+    const email = e.currentTarget.email.value;
+    const password = e.currentTarget.password.value;
+
+    initiateEmailSignUp(auth, email, password)
+      .then(async (userCredential) => {
+        const user = userCredential.user;
+        await updateProfile(user, {
+          displayName: fullName,
+        });
+
+        const userRef = doc(firestore, 'users', user.uid);
+        const userData = {
+            username: fullName,
+            storageLimitMb: 10000, // 10 GB
+            storageUsedMb: 0,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+        };
+        setDocumentNonBlocking(userRef, userData, { merge: false });
+      })
+      .catch((error) => {
+        console.error("Error signing up:", error);
+        toast({
+          variant: 'destructive',
+          title: 'Uh oh! Something went wrong.',
+          description: error.message || 'Could not create account.',
+        });
+      });
   };
+  
+  if (isUserLoading || user) {
+    return null; // Or a loading spinner
+  }
 
   return (
     <div className="flex min-h-screen w-full items-center justify-center bg-background px-4">
@@ -40,20 +87,21 @@ export default function SignupPage() {
           <form onSubmit={handleSignup} className="grid gap-4">
             <div className="grid gap-2">
                 <Label htmlFor="full-name">Full name</Label>
-                <Input id="full-name" placeholder="Your Name" required />
+                <Input id="full-name" name="full-name" placeholder="Your Name" required />
             </div>
             <div className="grid gap-2">
               <Label htmlFor="email">Email</Label>
               <Input
                 id="email"
                 type="email"
+                name="email"
                 placeholder="m@example.com"
                 required
               />
             </div>
             <div className="grid gap-2">
               <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" required />
+              <Input id="password" name="password" type="password" required />
             </div>
             <Button type="submit" className="w-full">
               Create an account
