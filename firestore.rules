@@ -1,3 +1,4 @@
+
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -97,8 +98,7 @@ service cloud.firestore {
      * @principle Enforces strict ownership for a user's private data tree.
      */
     match /users/{userId}/folders/{folderId} {
-      allow get: if isOwner(userId);
-      allow list: if isOwner(userId);
+      allow get, list: if isOwner(userId);
       allow create: if isOwner(userId)
                     && request.resource.data.ownerId == userId;
       allow update: if isExistingOwner(userId)
@@ -115,8 +115,7 @@ service cloud.firestore {
      * @principle Enforces strict ownership for a user's private data tree.
      */
     match /users/{userId}/files/{fileId} {
-      allow get: if isOwner(userId);
-      allow list: if isOwner(userId);
+      allow get, list: if isOwner(userId);
       allow create: if isOwner(userId)
                     && request.resource.data.ownerId == userId;
       allow update: if isExistingOwner(userId)
