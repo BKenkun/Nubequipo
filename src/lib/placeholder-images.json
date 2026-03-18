@@ -1,3 +1,40 @@
 {
-  "placeholderImages": []
+  "placeholderImages": [
+    {
+      "id": "user-avatar",
+      "description": "User avatar placeholder",
+      "imageUrl": "https://picsum.photos/seed/1/40/40",
+      "imageHint": "person portrait"
+    },
+    {
+      "id": "image-preview-1",
+      "description": "Image file preview placeholder for a landscape",
+      "imageUrl": "https://picsum.photos/seed/101/600/400",
+      "imageHint": "abstract landscape"
+    },
+    {
+      "id": "image-preview-2",
+      "description": "Image file preview placeholder for architecture",
+      "imageUrl": "https://picsum.photos/seed/102/600/400",
+      "imageHint": "city architecture"
+    },
+    {
+      "id": "image-preview-3",
+      "description": "Image file preview placeholder for nature",
+      "imageUrl": "https://picsum.photos/seed/103/600/400",
+      "imageHint": "forest nature"
+    },
+    {
+      "id": "image-preview-4",
+      "description": "Image file preview placeholder for an office document",
+      "imageUrl": "https://picsum.photos/seed/104/600/400",
+      "imageHint": "office document"
+    },
+    {
+      "id": "image-preview-5",
+      "description": "Image file preview placeholder for a report",
+      "imageUrl": "https://picsum.photos/seed/105/600/400",
+      "imageHint": "business report"
+    }
+  ]
 }
