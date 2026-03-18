@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import {
   Archive,
   Download,
@@ -59,6 +59,9 @@ import { ShareDialog } from './dialogs/share-dialog';
 import { RenameDialog } from './dialogs/rename-dialog';
 import { DeleteDialog } from './dialogs/delete-dialog';
 import Image from 'next/image';
+import { useStorage, useUser } from '@/firebase';
+import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { useToast } from '@/hooks/use-toast';
 
 const getFileIcon = (type: FSItem['type']) => {
   switch (type) {
@@ -92,6 +95,11 @@ export function FileBrowser() {
     delete: false,
     activeItem: null as FSItem | null,
   });
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const storage = useStorage();
+  const { user } = useUser();
+  const { toast } = useToast();
 
   const openDialog = (
     dialog: 'newFolder' | 'share' | 'rename' | 'delete',
@@ -140,6 +148,45 @@ export function FileBrowser() {
     closeDialogs();
   };
 
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || !user || !storage) {
+      return;
+    }
+
+    const { update } = toast({
+        title: 'Uploading...',
+        description: `Your file "${file.name}" is being uploaded.`,
+    });
+
+    try {
+        const fileRefPath = `users/${user.uid}/files/${file.name}`;
+        const sRef = storageRef(storage, fileRefPath);
+        
+        await uploadBytes(sRef, file);
+        const downloadURL = await getDownloadURL(sRef);
+        
+        console.log('File available at', downloadURL);
+
+        update({
+            title: 'Upload Successful!',
+            description: `"${file.name}" has been uploaded.`,
+        });
+
+    } catch (error) {
+        console.error("Upload failed:", error);
+        update({
+            title: 'Upload Failed',
+            description: 'There was a problem uploading your file.',
+            variant: 'destructive',
+        });
+    } finally {
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+        }
+    }
+  };
+
   const filteredFiles = useMemo(() => 
     files.filter(file => file.name.toLowerCase().includes(searchQuery.toLowerCase())),
     [files, searchQuery]
@@ -177,6 +224,12 @@ export function FileBrowser() {
 
   return (
     <div className="p-4 sm:p-6 h-full flex flex-col gap-4">
+       <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleFileUpload}
+            className="hidden"
+        />
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <Breadcrumb>
           <BreadcrumbList>
@@ -227,7 +280,7 @@ export function FileBrowser() {
             <Plus className="h-4 w-4" />
             <span className="hidden sm:inline">New Folder</span>
           </Button>
-          <Button variant="outline" className="gap-1">
+          <Button variant="outline" className="gap-1" onClick={() => fileInputRef.current?.click()}>
             <UploadCloud className="h-4 w-4" />
             <span className="hidden sm:inline">Upload</span>
           </Button>
