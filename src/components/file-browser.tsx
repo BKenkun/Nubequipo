@@ -157,7 +157,7 @@ export function FileBrowser() {
       collection(firestore, `users/${user.uid}/folders`),
       where('parentId', '==', currentFolder.id),
       orderBy('name', 'asc'),
-      limit(50)
+      limit(10)
     );
   }, [firestore, user, currentFolder.id]);
 
@@ -167,7 +167,7 @@ export function FileBrowser() {
       collection(firestore, `users/${user.uid}/files`),
       where('folderId', '==', currentFolder.id),
       orderBy('name', 'asc'),
-      limit(50)
+      limit(10)
     );
   }, [firestore, user, currentFolder.id]);
 
