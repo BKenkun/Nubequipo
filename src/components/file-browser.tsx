@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
   Download,
   Edit,
@@ -27,6 +27,9 @@ import {
   serverTimestamp,
   doc,
   limit,
+  getDocs,
+  startAfter,
+  QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
 import { formatDistanceToNow } from 'date-fns';
@@ -35,8 +38,6 @@ import {
   useStorage,
   useUser,
   useFirestore,
-  useCollection,
-  useMemoFirebase,
   addDocumentNonBlocking,
   updateDocumentNonBlocking,
   deleteDocumentNonBlocking,
@@ -149,61 +150,132 @@ export function FileBrowser() {
 
   const currentFolder = path[path.length - 1];
 
-  // --- Data Fetching ---
+  // --- Data Fetching & Pagination State ---
+  const [items, setItems] = useState<FSItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [lastFolder, setLastFolder] = useState<QueryDocumentSnapshot | null>(null);
+  const [lastFile, setLastFile] = useState<QueryDocumentSnapshot | null>(null);
+  const [hasMoreFolders, setHasMoreFolders] = useState(true);
+  const [hasMoreFiles, setHasMoreFiles] = useState(true);
 
-  const foldersQuery = useMemoFirebase(() => {
-    if (!user || !firestore) return null;
-    return query(
-      collection(firestore, `users/${user.uid}/folders`),
-      where('parentId', '==', currentFolder.id),
-      orderBy('name', 'asc'),
-      limit(10)
-    );
-  }, [firestore, user, currentFolder.id]);
+  const loadItems = useCallback(async (loadMore = false) => {
+    if (!user || !firestore) return;
+    
+    setIsLoading(true);
 
-  const filesQuery = useMemoFirebase(() => {
-    if (!user || !firestore) return null;
-    return query(
-      collection(firestore, `users/${user.uid}/files`),
-      where('folderId', '==', currentFolder.id),
-      orderBy('name', 'asc'),
-      limit(10)
-    );
-  }, [firestore, user, currentFolder.id]);
+    const isInitialLoad = !loadMore;
+    if (isInitialLoad) {
+        setItems([]);
+        setLastFolder(null);
+        setLastFile(null);
+        setHasMoreFolders(true);
+        setHasMoreFiles(true);
+    }
+    
+    const queries = [];
 
-  const { data: foldersData, isLoading: foldersLoading } = useCollection<DbFolder>(foldersQuery);
-  const { data: filesData, isLoading: filesLoading } = useCollection<DbFile>(filesQuery);
+    // Folder Query
+    if (isInitialLoad || hasMoreFolders) {
+        const folderQueryParts: any[] = [
+            collection(firestore, `users/${user.uid}/folders`),
+            where('parentId', '==', currentFolder.id),
+            orderBy('name', 'asc'),
+            limit(10),
+        ];
+        if (loadMore && lastFolder) {
+            folderQueryParts.push(startAfter(lastFolder));
+        }
+        queries.push(getDocs(query.apply(null, folderQueryParts)));
+    } else {
+        queries.push(Promise.resolve(null));
+    }
 
-  const combinedItems = useMemo<FSItem[]>(() => {
-    const folders: FSItem[] = (foldersData || []).map(folder => ({
-      id: folder.id,
-      name: folder.name,
-      type: 'folder',
-      size: '-',
-      modified: folder.updatedAt ? formatDistanceToNow(folder.updatedAt.toDate()) + ' ago' : '...',
-      owner: 'You', // Simplified for now
-      db_item: folder,
-    }));
+    // File Query
+    if (isInitialLoad || hasMoreFiles) {
+        const fileQueryParts: any[] = [
+            collection(firestore, `users/${user.uid}/files`),
+            where('folderId', '==', currentFolder.id),
+            orderBy('name', 'asc'),
+            limit(10),
+        ];
+        if (loadMore && lastFile) {
+            fileQueryParts.push(startAfter(lastFile));
+        }
+        queries.push(getDocs(query.apply(null, fileQueryParts)));
+    } else {
+        queries.push(Promise.resolve(null));
+    }
 
-    const files: FSItem[] = (filesData || []).map(file => ({
-      id: file.id,
-      name: file.name,
-      type: getFileTypeFromMime(file.mimeType),
-      size: formatBytes(file.sizeBytes),
-      modified: file.updatedAt ? formatDistanceToNow(file.updatedAt.toDate()) + ' ago' : '...',
-      owner: 'You', // Simplified for now
-      db_item: file,
-    }));
+    try {
+        const [foldersSnapshot, filesSnapshot] = await Promise.all(queries);
 
-    return [...folders, ...files];
-  }, [foldersData, filesData]);
+        const newFolders: FSItem[] = [];
+        if (foldersSnapshot && !foldersSnapshot.empty) {
+            foldersSnapshot.docs.forEach(doc => {
+                const data = doc.data() as DbFolder;
+                newFolders.push({
+                    id: doc.id,
+                    name: data.name,
+                    type: 'folder',
+                    size: '-',
+                    modified: data.updatedAt ? formatDistanceToNow(data.updatedAt.toDate()) + ' ago' : '...',
+                    owner: 'You',
+                    db_item: { id: doc.id, ...data },
+                });
+            });
+            setLastFolder(foldersSnapshot.docs[foldersSnapshot.docs.length - 1]);
+            setHasMoreFolders(foldersSnapshot.docs.length === 10);
+        } else if(foldersSnapshot) {
+            setHasMoreFolders(false);
+        }
+
+        const newFiles: FSItem[] = [];
+        if (filesSnapshot && !filesSnapshot.empty) {
+             filesSnapshot.docs.forEach(doc => {
+                const data = doc.data() as DbFile;
+                newFiles.push({
+                    id: doc.id,
+                    name: data.name,
+                    type: getFileTypeFromMime(data.mimeType),
+                    size: formatBytes(data.sizeBytes),
+                    modified: data.updatedAt ? formatDistanceToNow(data.updatedAt.toDate()) + ' ago' : '...',
+                    owner: 'You',
+                    db_item: { id: doc.id, ...data },
+                });
+            });
+            setLastFile(filesSnapshot.docs[filesSnapshot.docs.length - 1]);
+            setHasMoreFiles(filesSnapshot.docs.length === 10);
+        } else if (filesSnapshot) {
+            setHasMoreFiles(false);
+        }
+        
+        const combined = [...newFolders, ...newFiles];
+        setItems(prevItems => isInitialLoad ? combined : [...prevItems, ...combined]);
+
+    } catch (error) {
+        console.error("Error loading items:", error);
+        toast({
+            variant: 'destructive',
+            title: 'Error loading files',
+            description: 'Could not fetch your files. Please check your connection and permissions.',
+        });
+    } finally {
+        setIsLoading(false);
+    }
+  }, [user, firestore, currentFolder.id, hasMoreFolders, hasMoreFiles, lastFolder, lastFile, toast]);
+
+  useEffect(() => {
+    if (user && firestore) {
+      loadItems(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, firestore, currentFolder.id]);
+
 
   const filteredFiles = useMemo(() =>
-    combinedItems.filter(item => item.name.toLowerCase().includes(searchQuery.toLowerCase())),
-    [combinedItems, searchQuery]
+    items.filter(item => item.name.toLowerCase().includes(searchQuery.toLowerCase())),
+    [items, searchQuery]
   );
-  
-  const isLoading = foldersLoading || filesLoading;
 
   // --- Dialog Management ---
 
@@ -238,7 +310,7 @@ export function FileBrowser() {
     };
     
     const foldersColRef = collection(firestore, `users/${user.uid}/folders`);
-    addDocumentNonBlocking(foldersColRef, newFolder);
+    addDocumentNonBlocking(foldersColRef, newFolder).then(() => loadItems(false));
   };
 
   const handleRename = (newName: string) => {
@@ -252,6 +324,8 @@ export function FileBrowser() {
       name: newName,
       updatedAt: serverTimestamp(),
     });
+    // Optimistic update
+    setItems(items.map(i => i.id === item.id ? { ...i, name: newName } : i));
     closeDialogs();
   };
   
@@ -265,6 +339,9 @@ export function FileBrowser() {
     const docRef = doc(firestore, 'users', user.uid, itemType, item.id);
     deleteDocumentNonBlocking(docRef);
 
+    // Optimistic update
+    setItems(items.filter(i => i.id !== item.id));
+
     if (item.type !== 'folder' && (dbItem as DbFile).storagePath) {
       const fileStorageRef = storageRef(storage, (dbItem as DbFile).storagePath);
       deleteObject(fileStorageRef).catch(e => {
@@ -274,6 +351,7 @@ export function FileBrowser() {
           title: "Storage Error",
           description: "Could not delete the file from storage.",
         });
+        loadItems(false); // Re-fetch to correct state on error
       });
     }
 
@@ -310,7 +388,7 @@ export function FileBrowser() {
       };
 
       const filesColRef = collection(firestore, `users/${user.uid}/files`);
-      addDocumentNonBlocking(filesColRef, fileDocData);
+      addDocumentNonBlocking(filesColRef, fileDocData).then(() => loadItems(false));
 
       toastRef.update({
           id: toastRef.id,
@@ -399,6 +477,8 @@ export function FileBrowser() {
     ));
   }
 
+  const shouldShowLoadMore = hasMoreFolders || hasMoreFiles;
+
   return (
     <div className="p-4 sm:p-6 h-full flex flex-col gap-4">
        <input
@@ -473,7 +553,7 @@ export function FileBrowser() {
       </div>
 
       <div className="flex-1 overflow-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-        {isLoading && (view === 'grid' ? (
+        {isLoading && items.length === 0 && (view === 'grid' ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-4">
             {renderSkeleton(8)}
           </div>
@@ -492,53 +572,63 @@ export function FileBrowser() {
            </Table>
         ))}
 
-        {!isLoading && view === 'grid' ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-4">
-            {filteredFiles.map((item) => (
-              <Card key={item.id} className="group relative overflow-hidden" onDoubleClick={() => handleNavigate(item)}>
-                <CardHeader className="p-0 items-center justify-center aspect-square">
-                  <div className="w-16 h-16">{getFileIcon(item.type)}</div>
-                </CardHeader>
-                <CardContent className="p-2">
-                  <CardTitle className="text-sm font-medium leading-none truncate">{item.name}</CardTitle>
-                  <CardDescription className="text-xs">{item.size}</CardDescription>
-                </CardContent>
-                <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                  {renderFileActions(item)}
-                </div>
-              </Card>
-            ))}
-          </div>
-        ) : !isLoading && (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead className="hidden md:table-cell">Owner</TableHead>
-                <TableHead className="hidden sm:table-cell">Last Modified</TableHead>
-                <TableHead className="hidden md:table-cell">File Size</TableHead>
-                <TableHead>
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+        {!isLoading || items.length > 0 ? (
+          view === 'grid' ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-4">
               {filteredFiles.map((item) => (
-                <TableRow key={item.id} onDoubleClick={() => handleNavigate(item)} className={item.type === 'folder' ? 'cursor-pointer' : ''}>
-                  <TableCell className="font-medium">
-                    <div className="flex items-center gap-2">
-                        <div className="w-6 h-6">{getFileIcon(item.type)}</div>
-                        <span>{item.name}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">{item.owner}</TableCell>
-                  <TableCell className="hidden sm:table-cell">{item.modified}</TableCell>
-                  <TableCell className="hidden md:table-cell">{item.size}</TableCell>
-                  <TableCell>{renderFileActions(item)}</TableCell>
-                </TableRow>
+                <Card key={item.id} className="group relative overflow-hidden" onDoubleClick={() => handleNavigate(item)}>
+                  <CardHeader className="p-0 items-center justify-center aspect-square">
+                    <div className="w-16 h-16">{getFileIcon(item.type)}</div>
+                  </CardHeader>
+                  <CardContent className="p-2">
+                    <CardTitle className="text-sm font-medium leading-none truncate">{item.name}</CardTitle>
+                    <CardDescription className="text-xs">{item.size}</CardDescription>
+                  </CardContent>
+                  <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    {renderFileActions(item)}
+                  </div>
+                </Card>
               ))}
-            </TableBody>
-          </Table>
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead className="hidden md:table-cell">Owner</TableHead>
+                  <TableHead className="hidden sm:table-cell">Last Modified</TableHead>
+                  <TableHead className="hidden md:table-cell">File Size</TableHead>
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredFiles.map((item) => (
+                  <TableRow key={item.id} onDoubleClick={() => handleNavigate(item)} className={item.type === 'folder' ? 'cursor-pointer' : ''}>
+                    <TableCell className="font-medium">
+                      <div className="flex items-center gap-2">
+                          <div className="w-6 h-6">{getFileIcon(item.type)}</div>
+                          <span>{item.name}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell">{item.owner}</TableCell>
+                    <TableCell className="hidden sm:table-cell">{item.modified}</TableCell>
+                    <TableCell className="hidden md:table-cell">{item.size}</TableCell>
+                    <TableCell>{renderFileActions(item)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )
+        ) : null}
+
+        {shouldShowLoadMore && (
+            <div className="mt-6 flex justify-center">
+                <Button onClick={() => loadItems(true)} disabled={isLoading}>
+                    {isLoading ? 'Loading...' : 'Load More'}
+                </Button>
+            </div>
         )}
       </div>
 
