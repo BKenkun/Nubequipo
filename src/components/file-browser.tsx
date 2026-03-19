@@ -31,6 +31,7 @@ import {
   startAfter,
   QueryDocumentSnapshot,
   increment,
+  QueryConstraint,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
 import { formatDistanceToNow } from 'date-fns';
@@ -173,42 +174,44 @@ export function FileBrowser() {
         setHasMoreFiles(true);
     }
     
-    const queries = [];
+    const queriesToRun = [];
 
     // Folder Query
     if (isInitialLoad || hasMoreFolders) {
-        const folderQueryParts: any[] = [
-            collection(firestore, `users/${user.uid}/folders`),
+        const folderCollection = collection(firestore, `users/${user.uid}/folders`);
+        const folderConstraints: QueryConstraint[] = [
             where('parentId', '==', currentFolder.id),
             orderBy('name', 'asc'),
             limit(10),
         ];
         if (loadMore && lastFolder) {
-            folderQueryParts.push(startAfter(lastFolder));
+            folderConstraints.push(startAfter(lastFolder));
         }
-        queries.push(getDocs(query.apply(null, folderQueryParts)));
+        const folderQuery = query(folderCollection, ...folderConstraints);
+        queriesToRun.push(getDocs(folderQuery));
     } else {
-        queries.push(Promise.resolve(null));
+        queriesToRun.push(Promise.resolve(null));
     }
 
     // File Query
     if (isInitialLoad || hasMoreFiles) {
-        const fileQueryParts: any[] = [
-            collection(firestore, `users/${user.uid}/files`),
+        const fileCollection = collection(firestore, `users/${user.uid}/files`);
+        const fileConstraints: QueryConstraint[] = [
             where('folderId', '==', currentFolder.id),
             orderBy('name', 'asc'),
             limit(10),
         ];
         if (loadMore && lastFile) {
-            fileQueryParts.push(startAfter(lastFile));
+            fileConstraints.push(startAfter(lastFile));
         }
-        queries.push(getDocs(query.apply(null, fileQueryParts)));
+        const fileQuery = query(fileCollection, ...fileConstraints);
+        queriesToRun.push(getDocs(fileQuery));
     } else {
-        queries.push(Promise.resolve(null));
+        queriesToRun.push(Promise.resolve(null));
     }
 
     try {
-        const [foldersSnapshot, filesSnapshot] = await Promise.all(queries);
+        const [foldersSnapshot, filesSnapshot] = await Promise.all(queriesToRun);
 
         const newFolders: FSItem[] = [];
         if (foldersSnapshot && !foldersSnapshot.empty) {
@@ -219,7 +222,7 @@ export function FileBrowser() {
                     name: data.name,
                     type: 'folder',
                     size: '-',
-                    modified: data.updatedAt ? formatDistanceToNow(data.updatedAt.toDate()) + ' ago' : '...',
+                    modified: data.updatedAt ? formatDistanceToNow(new Date(data.updatedAt as any)) + ' ago' : '...',
                     owner: 'You',
                     db_item: { id: doc.id, ...data },
                 });
@@ -239,7 +242,7 @@ export function FileBrowser() {
                     name: data.name,
                     type: getFileTypeFromMime(data.mimeType),
                     size: formatBytes(data.sizeBytes),
-                    modified: data.updatedAt ? formatDistanceToNow(data.updatedAt.toDate()) + ' ago' : '...',
+                    modified: data.updatedAt ? formatDistanceToNow(new Date(data.updatedAt as any)) + ' ago' : '...',
                     owner: 'You',
                     db_item: { id: doc.id, ...data },
                 });
@@ -306,8 +309,8 @@ export function FileBrowser() {
       name,
       ownerId: user.uid,
       parentId: currentFolder.id,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
     
     const foldersColRef = collection(firestore, `users/${user.uid}/folders`);
@@ -323,7 +326,7 @@ export function FileBrowser() {
     
     updateDocumentNonBlocking(docRef, {
       name: newName,
-      updatedAt: serverTimestamp(),
+      updatedAt: new Date().toISOString(),
     });
     // Optimistic update
     setItems(items.map(i => i.id === item.id ? { ...i, name: newName } : i));
@@ -392,8 +395,8 @@ export function FileBrowser() {
         name: file.name,
         ownerId: user.uid,
         folderId: currentFolder.id,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
         sizeBytes: metadata.size,
         mimeType: metadata.contentType || 'application/octet-stream',
         storagePath: sRef.fullPath,
