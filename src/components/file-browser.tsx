@@ -26,11 +26,10 @@ import {
   orderBy,
   serverTimestamp,
   doc,
-  Timestamp,
+  limit,
 } from 'firebase/firestore';
-import { ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
 import { formatDistanceToNow } from 'date-fns';
-import Image from 'next/image';
 
 import {
   useStorage,
@@ -157,7 +156,8 @@ export function FileBrowser() {
     return query(
       collection(firestore, `users/${user.uid}/folders`),
       where('parentId', '==', currentFolder.id),
-      orderBy('name', 'asc')
+      orderBy('name', 'asc'),
+      limit(50)
     );
   }, [firestore, user, currentFolder.id]);
 
@@ -166,7 +166,8 @@ export function FileBrowser() {
     return query(
       collection(firestore, `users/${user.uid}/files`),
       where('folderId', '==', currentFolder.id),
-      orderBy('name', 'asc')
+      orderBy('name', 'asc'),
+      limit(50)
     );
   }, [firestore, user, currentFolder.id]);
 
