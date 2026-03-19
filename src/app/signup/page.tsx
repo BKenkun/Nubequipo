@@ -50,7 +50,6 @@ export default function SignupPage() {
         const userRef = doc(firestore, 'users', user.uid);
         const userData = {
             username: fullName,
-            storageLimitMb: 10000, // 10 GB
             storageUsedMb: 0,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),

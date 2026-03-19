@@ -10,10 +10,6 @@
           "type": "string",
           "description": "The display name for the user within the application."
         },
-        "storageLimitMb": {
-          "type": "number",
-          "description": "The maximum allowed storage space for the user in megabytes (MB)."
-        },
         "storageUsedMb": {
           "type": "number",
           "description": "The current amount of storage space used by the user in megabytes (MB)."
@@ -31,7 +27,6 @@
       },
       "required": [
         "username",
-        "storageLimitMb",
         "storageUsedMb",
         "createdAt",
         "updatedAt"

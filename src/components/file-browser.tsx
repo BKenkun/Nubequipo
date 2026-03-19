@@ -30,6 +30,7 @@ import {
   getDocs,
   startAfter,
   QueryDocumentSnapshot,
+  increment,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
 import { formatDistanceToNow } from 'date-fns';
@@ -331,21 +332,32 @@ export function FileBrowser() {
   
   const handleDelete = () => {
     if (!dialogState.activeItem || !user || !firestore || !storage) return;
-
+  
     const item = dialogState.activeItem;
     const dbItem = item.db_item;
     const itemType = item.type === 'folder' ? 'folders' : 'files';
-    
+  
     const docRef = doc(firestore, 'users', user.uid, itemType, item.id);
     deleteDocumentNonBlocking(docRef);
-
+  
     // Optimistic update
     setItems(items.filter(i => i.id !== item.id));
-
+  
     if (item.type !== 'folder' && (dbItem as DbFile).storagePath) {
-      const fileStorageRef = storageRef(storage, (dbItem as DbFile).storagePath);
+      const fileData = dbItem as DbFile;
+      const fileStorageRef = storageRef(storage, fileData.storagePath);
+      const userDocRef = doc(firestore, 'users', user.uid);
+      const sizeInMb = fileData.sizeBytes / (1024 * 1024);
+  
+      // Decrement storage used
+      updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(-sizeInMb) });
+  
       deleteObject(fileStorageRef).catch(e => {
         console.error("Failed to delete file from storage:", e);
+        
+        // Revert storage usage change if storage deletion fails
+        updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(sizeInMb) });
+  
         toast({
           variant: "destructive",
           title: "Storage Error",
@@ -354,7 +366,7 @@ export function FileBrowser() {
         loadItems(false); // Re-fetch to correct state on error
       });
     }
-
+  
     closeDialogs();
   };
 
@@ -388,7 +400,12 @@ export function FileBrowser() {
       };
 
       const filesColRef = collection(firestore, `users/${user.uid}/files`);
-      addDocumentNonBlocking(filesColRef, fileDocData).then(() => loadItems(false));
+      addDocumentNonBlocking(filesColRef, fileDocData).then(() => {
+        const userDocRef = doc(firestore, 'users', user.uid);
+        const sizeInMb = metadata.size / (1024 * 1024);
+        updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(sizeInMb) });
+        loadItems(false);
+      });
 
       toastRef.update({
           id: toastRef.id,
