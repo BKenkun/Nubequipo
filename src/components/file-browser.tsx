@@ -182,6 +182,7 @@ export function FileBrowser() {
         const folderCollection = collection(firestore, `users/${user.uid}/folders`);
         const folderConstraints: QueryConstraint[] = [
             where('parentId', '==', currentFolder.id),
+            where('trashedAt', '==', null),
             orderBy('name', 'asc'),
             limit(10),
         ];
@@ -199,6 +200,7 @@ export function FileBrowser() {
         const fileCollection = collection(firestore, `users/${user.uid}/files`);
         const fileConstraints: QueryConstraint[] = [
             where('folderId', '==', currentFolder.id),
+            where('trashedAt', '==', null),
             orderBy('name', 'asc'),
             limit(10),
         ];
@@ -306,18 +308,19 @@ export function FileBrowser() {
   const handleCreateFolder = (name: string) => {
     if (!user || !firestore) return;
   
-    const newFolderData = {
+    const newFolderData: Omit<DbFolder, 'id'> = {
       name,
       ownerId: user.uid,
       parentId: currentFolder.id,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+      trashedAt: null,
     };
   
     const foldersColRef = collection(firestore, `users/${user.uid}/folders`);
     addDocumentNonBlocking(foldersColRef, newFolderData)
       .then((docRef) => {
-        if (!docRef) return; // Error is handled by the emitter in addDocumentNonBlocking
+        if (!docRef) return;
   
         const now = Timestamp.now();
         const newFolderItem: FSItem = {
@@ -334,6 +337,7 @@ export function FileBrowser() {
             parentId: newFolderData.parentId,
             createdAt: now,
             updatedAt: now,
+            trashedAt: null
           },
         };
   
@@ -366,42 +370,21 @@ export function FileBrowser() {
   };
   
   const handleDelete = () => {
-    if (!dialogState.activeItem || !user || !firestore || !storage) return;
+    if (!dialogState.activeItem || !user || !firestore) return;
   
     const item = dialogState.activeItem;
-    const dbItem = item.db_item;
     const itemType = item.type === 'folder' ? 'folders' : 'files';
-  
     const docRef = doc(firestore, 'users', user.uid, itemType, item.id);
-    deleteDocumentNonBlocking(docRef);
   
-    // Optimistic update
+    // Instead of deleting, we update the document to mark it as trashed.
+    updateDocumentNonBlocking(docRef, {
+      trashedAt: serverTimestamp(),
+    });
+  
+    // Optimistic update to remove the item from the current view
     setItems(items.filter(i => i.id !== item.id));
   
-    if (item.type !== 'folder' && (dbItem as DbFile).storagePath) {
-      const fileData = dbItem as DbFile;
-      const fileStorageRef = storageRef(storage, fileData.storagePath);
-      const userDocRef = doc(firestore, 'users', user.uid);
-      const sizeInMb = fileData.sizeBytes / (1024 * 1024);
-  
-      // Decrement storage used
-      updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(-sizeInMb) });
-  
-      deleteObject(fileStorageRef).catch(e => {
-        console.error("Failed to delete file from storage:", e);
-        
-        // Revert storage usage change if storage deletion fails
-        updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(sizeInMb) });
-  
-        toast({
-          variant: "destructive",
-          title: "Storage Error",
-          description: "Could not delete the file from storage.",
-        });
-        loadItems(false); // Re-fetch to correct state on error
-      });
-    }
-  
+    // We don't delete from storage or update usage, as the file is now in the "trash"
     closeDialogs();
   };
 
@@ -424,7 +407,7 @@ export function FileBrowser() {
       .then((uploadTask) => {
         const metadata = uploadTask.metadata;
   
-        const fileDocData = {
+        const fileDocData: Omit<DbFile, 'id'> = {
           name: file.name,
           ownerId: user.uid,
           folderId: currentFolder.id,
@@ -433,6 +416,7 @@ export function FileBrowser() {
           sizeBytes: metadata.size,
           mimeType: metadata.contentType || 'application/octet-stream',
           storagePath: sRef.fullPath,
+          trashedAt: null,
         };
   
         const filesColRef = collection(firestore, `users/${user.uid}/files`);
@@ -440,14 +424,12 @@ export function FileBrowser() {
         addDocumentNonBlocking(filesColRef, fileDocData)
           .then((docRef) => {
             if (!docRef) {
-              // This case handles permission errors caught inside addDocumentNonBlocking
               toastRef.update({
                 id: toastRef.id,
                 title: 'Upload Failed',
                 description: 'Could not save file metadata. Check permissions.',
                 variant: 'destructive',
               });
-              // Clean up orphaned file
               deleteObject(sRef).catch((e) => console.error("Orphaned file cleanup failed:", e));
               return;
             }
@@ -462,15 +444,10 @@ export function FileBrowser() {
               owner: 'You',
               db_item: {
                 id: docRef.id,
-                name: fileDocData.name,
-                ownerId: fileDocData.ownerId,
-                folderId: fileDocData.folderId,
-                sizeBytes: fileDocData.sizeBytes,
-                mimeType: fileDocData.mimeType,
-                storagePath: fileDocData.storagePath,
+                ...fileDocData,
                 createdAt: now,
                 updatedAt: now,
-              },
+              } as DbFile,
             };
   
             setItems((prevItems) => [...prevItems, newFileItem].sort((a, b) => a.name.localeCompare(b.name)));
@@ -486,7 +463,6 @@ export function FileBrowser() {
             });
           })
           .catch((error) => {
-            // Generic catch for other errors from addDoc
             console.error("Error saving file document:", error);
             toastRef.update({
               id: toastRef.id,
@@ -494,7 +470,6 @@ export function FileBrowser() {
               description: 'There was a problem saving file information.',
               variant: 'destructive',
             });
-            // Clean up orphaned file
             deleteObject(sRef).catch((e) => console.error("Orphaned file cleanup failed:", e));
           });
       })

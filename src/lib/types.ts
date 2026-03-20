@@ -22,6 +22,7 @@ export interface DbFolder {
   parentId: string | null;
   createdAt: Timestamp | FieldValue;
   updatedAt: Timestamp | FieldValue;
+  trashedAt?: Timestamp | FieldValue | null;
 }
 
 export interface DbFile {
@@ -34,4 +35,5 @@ export interface DbFile {
   sizeBytes: number;
   mimeType: string;
   storagePath: string;
+  trashedAt?: Timestamp | FieldValue | null;
 }

@@ -62,6 +62,14 @@
           "type": "string",
           "description": "Timestamp indicating the last time the folder's metadata was updated.",
           "format": "date-time"
+        },
+        "trashedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Timestamp indicating when the folder was moved to trash. Null if active.",
+          "format": "date-time"
         }
       },
       "required": [
@@ -113,6 +121,14 @@
         "storagePath": {
           "type": "string",
           "description": "The path to the file in Firebase Storage."
+        },
+        "trashedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Timestamp indicating when the file was moved to trash. Null if active.",
+          "format": "date-time"
         }
       },
       "required": [
