@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
   Download,
   Edit,
@@ -550,9 +550,9 @@ export function FileBrowser() {
         <Breadcrumb>
           <BreadcrumbList>
             {path.map((p, i) => (
-              <BreadcrumbItem key={p.id || 'root'}>
-                {i < path.length - 1 ? (
-                  <>
+              <React.Fragment key={p.id || 'root'}>
+                <BreadcrumbItem>
+                  {i < path.length - 1 ? (
                     <BreadcrumbLink
                       href="#"
                       onClick={(e) => {
@@ -562,12 +562,12 @@ export function FileBrowser() {
                     >
                       {p.name}
                     </BreadcrumbLink>
-                    <BreadcrumbSeparator />
-                  </>
-                ) : (
-                  <BreadcrumbPage>{p.name}</BreadcrumbPage>
-                )}
-              </BreadcrumbItem>
+                  ) : (
+                    <BreadcrumbPage>{p.name}</BreadcrumbPage>
+                  )}
+                </BreadcrumbItem>
+                {i < path.length - 1 && <BreadcrumbSeparator />}
+              </React.Fragment>
             ))}
           </BreadcrumbList>
         </Breadcrumb>
