@@ -6,8 +6,8 @@ service firebase.storage {
     // Files are stored at paths like /users/{userId}/files/{fileName}
     // This rule ensures that a user can only read, write, and delete
     // files within their own designated folder.
-    match /users/{userId}/{allPaths=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+    match /users/{userId}/files/{fileName} {
+      allow create, read, update, delete: if request.auth != null && request.auth.uid == userId;
     }
   }
 }
