@@ -305,7 +305,7 @@ export function FileBrowser() {
 
   const handleCreateFolder = (name: string) => {
     if (!user || !firestore) return;
-    
+  
     const newFolderData = {
       name,
       ownerId: user.uid,
@@ -313,28 +313,40 @@ export function FileBrowser() {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    
+  
     const foldersColRef = collection(firestore, `users/${user.uid}/folders`);
-    addDocumentNonBlocking(foldersColRef, newFolderData).then((docRef) => {
-      if (!docRef) return;
-
-      const newFolderItem: FSItem = {
-        id: docRef.id,
-        name: newFolderData.name,
-        type: 'folder',
-        size: '-',
-        modified: 'Just now',
-        owner: 'You',
-        db_item: {
+    addDocumentNonBlocking(foldersColRef, newFolderData)
+      .then((docRef) => {
+        if (!docRef) return; // Error is handled by the emitter in addDocumentNonBlocking
+  
+        const now = Timestamp.now();
+        const newFolderItem: FSItem = {
           id: docRef.id,
-          ...newFolderData,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        } as DbFolder,
-      };
-
-      setItems(prevItems => [...prevItems, newFolderItem].sort((a,b) => a.name.localeCompare(b.name)));
-    });
+          name: newFolderData.name,
+          type: 'folder',
+          size: '-',
+          modified: 'Just now',
+          owner: 'You',
+          db_item: {
+            id: docRef.id,
+            name: newFolderData.name,
+            ownerId: newFolderData.ownerId,
+            parentId: newFolderData.parentId,
+            createdAt: now,
+            updatedAt: now,
+          },
+        };
+  
+        setItems(prevItems => [...prevItems, newFolderItem].sort((a, b) => a.name.localeCompare(b.name)));
+      })
+      .catch((error) => {
+        console.error("Error creating folder:", error);
+        toast({
+          variant: 'destructive',
+          title: 'Error creating folder',
+          description: 'Could not create the folder in the database.',
+        });
+      });
   };
 
   const handleRename = (newName: string) => {
@@ -398,76 +410,108 @@ export function FileBrowser() {
     if (!file || !user || !storage || !firestore) {
       return;
     }
-
+  
     const toastRef = toast({
-        title: 'Uploading...',
-        description: `Your file "${file.name}" is being uploaded.`,
+      title: 'Uploading...',
+      description: `Your file "${file.name}" is being uploaded.`,
     });
-
+  
     const uniqueFileName = `${new Date().getTime()}-${file.name}`;
     const fileRefPath = `users/${user.uid}/files/${uniqueFileName}`;
     const sRef = storageRef(storage, fileRefPath);
-        
-    uploadBytes(sRef, file).then(uploadTask => {
-      const metadata = uploadTask.metadata;
-      
-      const fileDocData = {
-        name: file.name,
-        ownerId: user.uid,
-        folderId: currentFolder.id,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        sizeBytes: metadata.size,
-        mimeType: metadata.contentType || 'application/octet-stream',
-        storagePath: sRef.fullPath,
-      };
-
-      const filesColRef = collection(firestore, `users/${user.uid}/files`);
-      addDocumentNonBlocking(filesColRef, fileDocData).then((docRef) => {
-        if (!docRef) return; // Error handled by emitter
-
-        // Optimistic Update
-        const newFileItem: FSItem = {
-          id: docRef.id,
-          name: fileDocData.name,
-          type: getFileTypeFromMime(fileDocData.mimeType),
-          size: formatBytes(fileDocData.sizeBytes),
-          modified: 'Just now',
-          owner: 'You',
-          db_item: {
-            id: docRef.id,
-            ...fileDocData,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          } as DbFile,
+  
+    uploadBytes(sRef, file)
+      .then((uploadTask) => {
+        const metadata = uploadTask.metadata;
+  
+        const fileDocData = {
+          name: file.name,
+          ownerId: user.uid,
+          folderId: currentFolder.id,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          sizeBytes: metadata.size,
+          mimeType: metadata.contentType || 'application/octet-stream',
+          storagePath: sRef.fullPath,
         };
-
-        setItems(prevItems => [...prevItems, newFileItem].sort((a,b) => a.name.localeCompare(b.name)));
-
-        const userDocRef = doc(firestore, 'users', user.uid);
-        const sizeInMb = metadata.size / (1024 * 1024);
-        updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(sizeInMb) });
-      });
-
-      toastRef.update({
-          id: toastRef.id,
-          title: 'Upload Successful!',
-          description: `"${file.name}" has been uploaded.`,
-      });
-
-    }).catch(error => {
-      console.error("Upload failed:", error);
-      toastRef.update({
+  
+        const filesColRef = collection(firestore, `users/${user.uid}/files`);
+  
+        addDocumentNonBlocking(filesColRef, fileDocData)
+          .then((docRef) => {
+            if (!docRef) {
+              // This case handles permission errors caught inside addDocumentNonBlocking
+              toastRef.update({
+                id: toastRef.id,
+                title: 'Upload Failed',
+                description: 'Could not save file metadata. Check permissions.',
+                variant: 'destructive',
+              });
+              // Clean up orphaned file
+              deleteObject(sRef).catch((e) => console.error("Orphaned file cleanup failed:", e));
+              return;
+            }
+  
+            const now = Timestamp.now();
+            const newFileItem: FSItem = {
+              id: docRef.id,
+              name: fileDocData.name,
+              type: getFileTypeFromMime(fileDocData.mimeType),
+              size: formatBytes(fileDocData.sizeBytes),
+              modified: 'Just now',
+              owner: 'You',
+              db_item: {
+                id: docRef.id,
+                name: fileDocData.name,
+                ownerId: fileDocData.ownerId,
+                folderId: fileDocData.folderId,
+                sizeBytes: fileDocData.sizeBytes,
+                mimeType: fileDocData.mimeType,
+                storagePath: fileDocData.storagePath,
+                createdAt: now,
+                updatedAt: now,
+              },
+            };
+  
+            setItems((prevItems) => [...prevItems, newFileItem].sort((a, b) => a.name.localeCompare(b.name)));
+  
+            const userDocRef = doc(firestore, 'users', user.uid);
+            const sizeInMb = metadata.size / (1024 * 1024);
+            updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(sizeInMb) });
+  
+            toastRef.update({
+              id: toastRef.id,
+              title: 'Upload Successful!',
+              description: `"${file.name}" has been uploaded.`,
+            });
+          })
+          .catch((error) => {
+            // Generic catch for other errors from addDoc
+            console.error("Error saving file document:", error);
+            toastRef.update({
+              id: toastRef.id,
+              title: 'Upload Failed',
+              description: 'There was a problem saving file information.',
+              variant: 'destructive',
+            });
+            // Clean up orphaned file
+            deleteObject(sRef).catch((e) => console.error("Orphaned file cleanup failed:", e));
+          });
+      })
+      .catch((error) => {
+        console.error("Upload failed:", error);
+        toastRef.update({
           id: toastRef.id,
           title: 'Upload Failed',
           description: 'There was a problem uploading your file.',
           variant: 'destructive',
-      });
-    }).finally(() => {
-       if (fileInputRef.current) {
+        });
+      })
+      .finally(() => {
+        if (fileInputRef.current) {
           fileInputRef.current.value = '';
-      }
-    });
+        }
+      });
   };
 
   // --- Navigation ---
