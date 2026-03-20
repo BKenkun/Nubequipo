@@ -3,11 +3,22 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    // Files are stored at paths like /users/{userId}/files/{fileName}
-    // This rule ensures that a user can only read, write, and delete
-    // files within their own designated folder.
+    // WARNING: Insecure rule. Allows any signed-in user to read/write all files.
+    // This is to unblock development as requested, but should be replaced with
+    // the more secure ownership-based rules before going to production.
+    match /{allPaths=**} {
+      allow read, write: if request.auth != null;
+    }
+
+    /*
+    // --- SECURE OWNERSHIP-BASED RULES (Recommended for Production) ---
+    // This is the recommended secure configuration.
+    // Re-enable this block and remove the insecure rule above for production.
     match /users/{userId}/files/{fileName} {
+      // Allow create, read, update, and delete only if the user is authenticated
+      // and their UID matches the {userId} in the file path.
       allow create, read, update, delete: if request.auth != null && request.auth.uid == userId;
     }
+    */
   }
 }
