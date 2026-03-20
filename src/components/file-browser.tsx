@@ -32,6 +32,7 @@ import {
   QueryDocumentSnapshot,
   increment,
   QueryConstraint,
+  Timestamp,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
 import { formatDistanceToNow } from 'date-fns';
@@ -222,7 +223,7 @@ export function FileBrowser() {
                     name: data.name,
                     type: 'folder',
                     size: '-',
-                    modified: data.updatedAt ? formatDistanceToNow(new Date(data.updatedAt as any)) + ' ago' : '...',
+                    modified: data.updatedAt ? formatDistanceToNow((data.updatedAt as Timestamp).toDate()) + ' ago' : '...',
                     owner: 'You',
                     db_item: { id: doc.id, ...data },
                 });
@@ -242,7 +243,7 @@ export function FileBrowser() {
                     name: data.name,
                     type: getFileTypeFromMime(data.mimeType),
                     size: formatBytes(data.sizeBytes),
-                    modified: data.updatedAt ? formatDistanceToNow(new Date(data.updatedAt as any)) + ' ago' : '...',
+                    modified: data.updatedAt ? formatDistanceToNow((data.updatedAt as Timestamp).toDate()) + ' ago' : '...',
                     owner: 'You',
                     db_item: { id: doc.id, ...data },
                 });
@@ -305,16 +306,35 @@ export function FileBrowser() {
   const handleCreateFolder = (name: string) => {
     if (!user || !firestore) return;
     
-    const newFolder = {
+    const newFolderData = {
       name,
       ownerId: user.uid,
       parentId: currentFolder.id,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     };
     
     const foldersColRef = collection(firestore, `users/${user.uid}/folders`);
-    addDocumentNonBlocking(foldersColRef, newFolder).then(() => loadItems(false));
+    addDocumentNonBlocking(foldersColRef, newFolderData).then((docRef) => {
+      if (!docRef) return;
+
+      const newFolderItem: FSItem = {
+        id: docRef.id,
+        name: newFolderData.name,
+        type: 'folder',
+        size: '-',
+        modified: 'Just now',
+        owner: 'You',
+        db_item: {
+          id: docRef.id,
+          ...newFolderData,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        } as DbFolder,
+      };
+
+      setItems(prevItems => [...prevItems, newFolderItem].sort((a,b) => a.name.localeCompare(b.name)));
+    });
   };
 
   const handleRename = (newName: string) => {
@@ -326,10 +346,10 @@ export function FileBrowser() {
     
     updateDocumentNonBlocking(docRef, {
       name: newName,
-      updatedAt: new Date().toISOString(),
+      updatedAt: serverTimestamp(),
     });
     // Optimistic update
-    setItems(items.map(i => i.id === item.id ? { ...i, name: newName } : i));
+    setItems(items.map(i => i.id === item.id ? { ...i, name: newName, modified: 'Just now' } : i));
     closeDialogs();
   };
   
@@ -395,19 +415,38 @@ export function FileBrowser() {
         name: file.name,
         ownerId: user.uid,
         folderId: currentFolder.id,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
         sizeBytes: metadata.size,
         mimeType: metadata.contentType || 'application/octet-stream',
         storagePath: sRef.fullPath,
       };
 
       const filesColRef = collection(firestore, `users/${user.uid}/files`);
-      addDocumentNonBlocking(filesColRef, fileDocData).then(() => {
+      addDocumentNonBlocking(filesColRef, fileDocData).then((docRef) => {
+        if (!docRef) return; // Error handled by emitter
+
+        // Optimistic Update
+        const newFileItem: FSItem = {
+          id: docRef.id,
+          name: fileDocData.name,
+          type: getFileTypeFromMime(fileDocData.mimeType),
+          size: formatBytes(fileDocData.sizeBytes),
+          modified: 'Just now',
+          owner: 'You',
+          db_item: {
+            id: docRef.id,
+            ...fileDocData,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          } as DbFile,
+        };
+
+        setItems(prevItems => [...prevItems, newFileItem].sort((a,b) => a.name.localeCompare(b.name)));
+
         const userDocRef = doc(firestore, 'users', user.uid);
         const sizeInMb = metadata.size / (1024 * 1024);
         updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(sizeInMb) });
-        loadItems(false);
       });
 
       toastRef.update({

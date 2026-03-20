@@ -1,4 +1,4 @@
-import type { Timestamp } from 'firebase/firestore';
+import type { FieldValue, Timestamp } from 'firebase/firestore';
 
 export type FSItemType = 'folder' | 'image' | 'document' | 'video' | 'audio' | 'archive' | 'other';
 
@@ -20,8 +20,8 @@ export interface DbFolder {
   name: string;
   ownerId: string;
   parentId: string | null;
-  createdAt: Timestamp;
-  updatedAt: Timestamp;
+  createdAt: Timestamp | FieldValue;
+  updatedAt: Timestamp | FieldValue;
 }
 
 export interface DbFile {
@@ -29,8 +29,8 @@ export interface DbFile {
   name: string;
   ownerId: string;
   folderId: string | null;
-  createdAt: Timestamp;
-  updatedAt: Timestamp;
+  createdAt: Timestamp | FieldValue;
+  updatedAt: Timestamp | FieldValue;
   sizeBytes: number;
   mimeType: string;
   storagePath: string;
