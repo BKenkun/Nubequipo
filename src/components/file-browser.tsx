@@ -33,10 +33,10 @@ import {
   increment,
   QueryConstraint,
   Timestamp,
-  addDoc,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
 import { formatDistanceToNow } from 'date-fns';
+import { useDrag, useDrop } from 'react-dnd';
 
 import {
   useStorage,
@@ -48,6 +48,7 @@ import {
 } from '@/firebase';
 import type { FSItem, FSItemType, DbFile, DbFolder } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
+import { cn } from '@/lib/utils';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -127,6 +128,10 @@ const getFileIcon = (type: FSItemType) => {
     default:
       return <FileIcon className="w-full h-full text-gray-500" />;
   }
+};
+
+const ItemTypes = {
+  FS_ITEM: 'fs-item',
 };
 
 // --- Main Component ---
@@ -304,26 +309,56 @@ export function FileBrowser() {
     });
   };
 
-  // --- CRUD Operations ---
+  // --- CRUD & Drag-n-Drop Operations ---
+  
+  const handleMoveItem = useCallback((draggedItem: FSItem, targetFolderId: string | null) => {
+    if (!user || !firestore) return;
+
+    if (draggedItem.id === targetFolderId) {
+        return;
+    }
+    
+    const isFolder = 'parentId' in draggedItem.db_item;
+    const itemType = isFolder ? 'folders' : 'files';
+    const parentIdField = isFolder ? 'parentId' : 'folderId';
+
+    const currentParentId = isFolder ? draggedItem.db_item.parentId : draggedItem.db_item.folderId;
+    
+    if (currentParentId === targetFolderId) {
+        return;
+    }
+
+    const docRef = doc(firestore, `users/${user.uid}/${itemType}`, draggedItem.id);
+
+    updateDocumentNonBlocking(docRef, {
+        [parentIdField]: targetFolderId,
+        updatedAt: serverTimestamp(),
+    });
+
+    setItems(prevItems => prevItems.filter(i => i.id !== draggedItem.id));
+    
+    toast({
+        title: 'Item Moved',
+        description: `"${draggedItem.name}" was moved successfully.`,
+    });
+  }, [user, firestore, setItems, toast]);
 
   const handleCreateFolder = (name: string) => {
     if (!user || !firestore) return;
   
-    const newFolderData: Omit<DbFolder, 'id'> = {
+    const newFolderData: Omit<DbFolder, 'id' | 'createdAt' | 'updatedAt'> = {
       name,
       ownerId: user.uid,
       parentId: currentFolder.id,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
       trashedAt: null,
     };
   
     const foldersColRef = collection(firestore, `users/${user.uid}/folders`);
-    addDocumentNonBlocking(foldersColRef, newFolderData)
+    addDocumentNonBlocking(foldersColRef, { ...newFolderData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
       .then((docRef) => {
         if (!docRef) return;
   
-        const now = Timestamp.now();
+        const now = new Timestamp(Date.now() / 1000, 0);
         const newFolderItem: FSItem = {
           id: docRef.id,
           name: newFolderData.name,
@@ -333,12 +368,9 @@ export function FileBrowser() {
           owner: 'You',
           db_item: {
             id: docRef.id,
-            name: newFolderData.name,
-            ownerId: newFolderData.ownerId,
-            parentId: newFolderData.parentId,
+            ...newFolderData,
             createdAt: now,
             updatedAt: now,
-            trashedAt: null
           },
         };
   
@@ -405,12 +437,10 @@ export function FileBrowser() {
       .then((uploadTask) => {
         const metadata = uploadTask.metadata;
 
-        const fileDocData: Omit<DbFile, 'id'> = {
+        const fileDocData: Omit<DbFile, 'id' | 'createdAt' | 'updatedAt'> = {
           name: file.name,
           ownerId: user.uid,
           folderId: currentFolder.id,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
           sizeBytes: metadata.size,
           mimeType: metadata.contentType || 'application/octet-stream',
           storagePath: sRef.fullPath,
@@ -419,7 +449,7 @@ export function FileBrowser() {
 
         const filesColRef = collection(firestore, `users/${user.uid}/files`);
 
-        addDocumentNonBlocking(filesColRef, fileDocData)
+        addDocumentNonBlocking(filesColRef, { ...fileDocData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
           .then((docRef) => {
             if (!docRef) {
               toastRef.update({
@@ -432,7 +462,7 @@ export function FileBrowser() {
               return;
             }
 
-            const now = Timestamp.now();
+            const now = new Timestamp(Date.now() / 1000, 0);
             const newFileItem: FSItem = {
               id: docRef.id,
               name: fileDocData.name,
@@ -510,6 +540,45 @@ export function FileBrowser() {
 
 
   // --- Rendering ---
+  
+  const DraggableItem = ({ item, children }: { item: FSItem; children: React.ReactElement }) => {
+    const ref = useRef<HTMLDivElement>(null);
+
+    const [{ isDragging }, drag] = useDrag(() => ({
+      type: ItemTypes.FS_ITEM,
+      item,
+      collect: (monitor) => ({
+        isDragging: monitor.isDragging(),
+      }),
+    }));
+
+    const [{ canDrop, isOver }, drop] = useDrop(() => ({
+      accept: ItemTypes.FS_ITEM,
+      drop: (draggedItem: FSItem) => {
+        if (item.type === 'folder') {
+          handleMoveItem(draggedItem, item.id);
+        }
+      },
+      canDrop: (draggedItem: FSItem) => {
+        return item.type === 'folder' && draggedItem.id !== item.id;
+      },
+      collect: (monitor) => ({
+        isOver: monitor.isOver(),
+        canDrop: monitor.canDrop(),
+      }),
+    }));
+
+    drag(drop(ref));
+
+    return React.cloneElement(children, {
+      ref: ref,
+      className: cn(
+        children.props.className,
+        isDragging && 'opacity-40',
+        isOver && canDrop && 'ring-2 ring-primary ring-offset-2 bg-accent/20'
+      )
+    });
+  };
 
   const renderFileActions = (item: FSItem) => (
     <DropdownMenu>
@@ -563,6 +632,16 @@ export function FileBrowser() {
       </TableRow>
     ));
   }
+  
+  const [{ isOverRoot }, dropRoot] = useDrop(() => ({
+    accept: ItemTypes.FS_ITEM,
+    drop: (draggedItem: FSItem) => {
+      handleMoveItem(draggedItem, currentFolder.id);
+    },
+    collect: (monitor) => ({
+      isOverRoot: monitor.isOver(),
+    }),
+  }), [currentFolder.id, handleMoveItem]);
 
   const shouldShowLoadMore = hasMoreFolders || hasMoreFiles;
 
@@ -640,7 +719,7 @@ export function FileBrowser() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
+      <div ref={dropRoot} className={cn("flex-1 overflow-auto -mx-4 sm:-mx-6 px-4 sm:px-6 rounded-lg", isOverRoot && 'bg-accent/10')}>
         {isLoading && items.length === 0 && (view === 'grid' ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-4">
             {renderSkeleton(8)}
@@ -664,18 +743,20 @@ export function FileBrowser() {
           view === 'grid' ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-4">
               {filteredFiles.map((item) => (
-                <Card key={item.id} className="group relative overflow-hidden" onDoubleClick={() => handleNavigate(item)}>
-                  <CardHeader className="p-0 items-center justify-center aspect-square">
-                    <div className="w-16 h-16">{getFileIcon(item.type)}</div>
-                  </CardHeader>
-                  <CardContent className="p-2">
-                    <CardTitle className="text-sm font-medium leading-none truncate">{item.name}</CardTitle>
-                    <CardDescription className="text-xs">{item.size}</CardDescription>
-                  </CardContent>
-                  <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {renderFileActions(item)}
-                  </div>
-                </Card>
+                <DraggableItem key={item.id} item={item}>
+                  <Card onDoubleClick={() => handleNavigate(item)} className="group relative overflow-hidden cursor-pointer">
+                    <CardHeader className="p-0 items-center justify-center aspect-square">
+                      <div className="w-16 h-16">{getFileIcon(item.type)}</div>
+                    </CardHeader>
+                    <CardContent className="p-2">
+                      <CardTitle className="text-sm font-medium leading-none truncate">{item.name}</CardTitle>
+                      <CardDescription className="text-xs">{item.size}</CardDescription>
+                    </CardContent>
+                    <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      {renderFileActions(item)}
+                    </div>
+                  </Card>
+                </DraggableItem>
               ))}
             </div>
           ) : (
@@ -693,18 +774,20 @@ export function FileBrowser() {
               </TableHeader>
               <TableBody>
                 {filteredFiles.map((item) => (
-                  <TableRow key={item.id} onDoubleClick={() => handleNavigate(item)} className={item.type === 'folder' ? 'cursor-pointer' : ''}>
-                    <TableCell className="font-medium">
-                      <div className="flex items-center gap-2">
-                          <div className="w-6 h-6">{getFileIcon(item.type)}</div>
-                          <span>{item.name}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">{item.owner}</TableCell>
-                    <TableCell className="hidden sm:table-cell">{item.modified}</TableCell>
-                    <TableCell className="hidden md:table-cell">{item.size}</TableCell>
-                    <TableCell>{renderFileActions(item)}</TableCell>
-                  </TableRow>
+                  <DraggableItem key={item.id} item={item}>
+                    <TableRow onDoubleClick={() => handleNavigate(item)} className={item.type === 'folder' ? 'cursor-pointer' : ''}>
+                      <TableCell className="font-medium">
+                        <div className="flex items-center gap-2">
+                            <div className="w-6 h-6">{getFileIcon(item.type)}</div>
+                            <span>{item.name}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell">{item.owner}</TableCell>
+                      <TableCell className="hidden sm:table-cell">{item.modified}</TableCell>
+                      <TableCell className="hidden md:table-cell">{item.size}</TableCell>
+                      <TableCell>{renderFileActions(item)}</TableCell>
+                    </TableRow>
+                  </DraggableItem>
                 ))}
               </TableBody>
             </Table>
