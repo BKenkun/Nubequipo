@@ -152,6 +152,7 @@ export function FileBrowser() {
   });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const clickTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const storage = useStorage();
   const { user } = useUser();
   const firestore = useFirestore();
@@ -292,7 +293,20 @@ export function FileBrowser() {
     // Clear selection when path changes
     setSelectedItems(new Set());
     setLastClickedIndex(null);
+    if (clickTimeoutRef.current) {
+        clearTimeout(clickTimeoutRef.current);
+        clickTimeoutRef.current = null;
+    }
   }, [currentFolder.id]);
+
+  useEffect(() => {
+    // Cleanup timer on unmount
+    return () => {
+        if (clickTimeoutRef.current) {
+            clearTimeout(clickTimeoutRef.current);
+        }
+    }
+  }, []);
 
   const filteredFiles = useMemo(() =>
     items.filter(item => item.name.toLowerCase().includes(searchQuery.toLowerCase())),
@@ -321,33 +335,44 @@ export function FileBrowser() {
   // --- Selection & Click Handling ---
   const handleItemClick = (e: React.MouseEvent, item: FSItem, index: number) => {
     e.stopPropagation();
-    const newSelected = new Set(selectedItems);
 
-    if (e.metaKey || e.ctrlKey) {
-      if (newSelected.has(item.id)) {
-        newSelected.delete(item.id);
-      } else {
-        newSelected.add(item.id);
-      }
-    } else if (e.shiftKey && lastClickedIndex !== null) {
-      const start = Math.min(lastClickedIndex, index);
-      const end = Math.max(lastClickedIndex, index);
-      // First clear then add range. A more complex implementation could preserve other selected items.
-      newSelected.clear(); 
-      for (let i = start; i <= end; i++) {
-        if(filteredFiles[i]) newSelected.add(filteredFiles[i].id);
-      }
+    // If a timer is already running, it means this is the second click (a double click).
+    if (clickTimeoutRef.current) {
+        clearTimeout(clickTimeoutRef.current);
+        clickTimeoutRef.current = null;
+        handleNavigate(item); // Perform double-click action
     } else {
-      if (newSelected.has(item.id) && newSelected.size > 1) {
-        // Clicking an already selected item in a multi-selection does nothing
-      } else {
-        newSelected.clear();
-        newSelected.add(item.id);
-      }
-    }
+        // This is the first click. Set a timer.
+        const { metaKey, ctrlKey, shiftKey } = e;
+        clickTimeoutRef.current = setTimeout(() => {
+            // Timer finished, so it was a single click. Perform selection.
+            const newSelected = new Set(selectedItems);
+            
+            if (metaKey || ctrlKey) {
+                if (newSelected.has(item.id)) {
+                    newSelected.delete(item.id);
+                } else {
+                    newSelected.add(item.id);
+                }
+            } else if (shiftKey && lastClickedIndex !== null) {
+                const start = Math.min(lastClickedIndex, index);
+                const end = Math.max(lastClickedIndex, index);
+                newSelected.clear();
+                for (let i = start; i <= end; i++) {
+                    if (filteredFiles[i]) newSelected.add(filteredFiles[i].id);
+                }
+            } else {
+                // For a simple click (no modifier), it becomes the only selected item.
+                newSelected.clear();
+                newSelected.add(item.id);
+            }
 
-    setSelectedItems(newSelected);
-    setLastClickedIndex(index);
+            setSelectedItems(newSelected);
+            setLastClickedIndex(index);
+
+            clickTimeoutRef.current = null; // Reset the timer ref
+        }, 200); // 200ms threshold
+    }
   };
 
   const handleContainerClick = () => {
@@ -399,6 +424,7 @@ export function FileBrowser() {
       trashedAt: null,
     };
   
+    const foldersColRef = collection(firestore, `users/${user.uid}/folders`);
     addDocumentNonBlocking(foldersColRef, { ...newFolderData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
       .then((docRef) => {
         if (!docRef) return;
@@ -811,7 +837,6 @@ export function FileBrowser() {
               {filteredFiles.map((item, index) => (
                 <DraggableItem key={item.id} item={item}>
                   <Card 
-                    onDoubleClick={() => handleNavigate(item)} 
                     onClick={(e) => handleItemClick(e, item, index)}
                     data-selected={selectedItems.has(item.id)}
                     className="group relative overflow-hidden cursor-pointer data-[selected=true]:ring-2 data-[selected=true]:ring-primary"
@@ -847,7 +872,6 @@ export function FileBrowser() {
                 {filteredFiles.map((item, index) => (
                   <DraggableItem key={item.id} item={item}>
                     <TableRow 
-                      onDoubleClick={() => handleNavigate(item)}
                       onClick={(e) => handleItemClick(e, item, index)}
                       data-selected={selectedItems.has(item.id)}
                       className={cn(
