@@ -22,6 +22,7 @@ import {
   Search,
   Share2,
   Trash2,
+  Terminal,
 } from 'lucide-react';
 import {
   collection,
@@ -92,6 +93,7 @@ import { ShareDialog } from './dialogs/share-dialog';
 import { RenameDialog } from './dialogs/rename-dialog';
 import { DeleteDialog } from './dialogs/delete-dialog';
 import { PreviewDialog } from './dialogs/preview-dialog';
+import { BulkUploadDialog } from './dialogs/bulk-upload-dialog';
 
 
 // --- Helper Functions ---
@@ -219,6 +221,7 @@ export function FileBrowser() {
     rename: false,
     delete: false,
     preview: false,
+    bulkUpload: false,
     activeItem: null as FSItem | null,
   });
 
@@ -388,7 +391,7 @@ export function FileBrowser() {
   // --- Dialog Management ---
 
   const openDialog = (
-    dialog: 'newFolder' | 'share' | 'rename' | 'delete' | 'preview',
+    dialog: 'newFolder' | 'share' | 'rename' | 'delete' | 'preview' | 'bulkUpload',
     item: FSItem | null = null
   ) => {
     setDialogState({ ...dialogState, [dialog]: true, activeItem: item });
@@ -401,6 +404,7 @@ export function FileBrowser() {
       rename: false,
       delete: false,
       preview: false,
+      bulkUpload: false,
       activeItem: null,
     });
   };
@@ -1032,6 +1036,11 @@ export function FileBrowser() {
                 <FolderUp className="mr-2 h-4 w-4" />
                 <span>Folder Upload</span>
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => openDialog('bulkUpload')}>
+                <Terminal className="mr-2 h-4 w-4" />
+                <span>Bulk Upload</span>
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -1158,6 +1167,10 @@ export function FileBrowser() {
         open={dialogState.preview}
         onOpenChange={closeDialogs}
         item={dialogState.activeItem}
+      />
+      <BulkUploadDialog
+        open={dialogState.bulkUpload}
+        onOpenChange={closeDialogs}
       />
     </div>
   );
