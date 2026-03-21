@@ -227,6 +227,8 @@ export function FileBrowser() {
     activeItem: null as FSItem | null,
   });
 
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; item: FSItem } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const clickTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -385,6 +387,26 @@ export function FileBrowser() {
     }
   }, []);
 
+  useEffect(() => {
+    const handleClickOutside = () => {
+        if (contextMenu) {
+            setContextMenu(null);
+        }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+            setContextMenu(null);
+        }
+    };
+
+    document.addEventListener('click', handleClickOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+        document.removeEventListener('click', handleClickOutside);
+        document.removeEventListener('keydown', handleEsc);
+    };
+}, [contextMenu]);
+
   const filteredFiles = useMemo(() =>
     items.filter(item => item.name.toLowerCase().includes(searchQuery.toLowerCase())),
     [items, searchQuery]
@@ -451,7 +473,6 @@ export function FileBrowser() {
         } else if (shiftKey && lastClickedIndex !== null) {
             const start = Math.min(lastClickedIndex, index);
             const end = Math.max(lastClickedIndex, index);
-            // newSelected.clear(); // Keep existing selection on shift-click for some UX patterns, but clearing is simpler.
             for (let i = start; i <= end; i++) {
                 if (filteredFiles[i]) newSelected.add(filteredFiles[i].id);
             }
@@ -470,6 +491,26 @@ export function FileBrowser() {
   const handleContainerClick = () => {
     setSelectedItems(new Set());
     setLastClickedIndex(null);
+    setContextMenu(null);
+  };
+  
+  const handleContextMenu = (e: React.MouseEvent, item: FSItem) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const newSelected = new Set(selectedItems);
+    if (!newSelected.has(item.id)) {
+        newSelected.clear();
+        newSelected.add(item.id);
+        setSelectedItems(newSelected);
+    }
+
+    const itemIndex = filteredFiles.findIndex(f => f.id === item.id);
+    if (itemIndex !== -1) {
+        setLastClickedIndex(itemIndex);
+    }
+
+    setContextMenu({ x: e.clientX, y: e.clientY, item });
   };
 
   // --- CRUD & Drag-n-Drop Operations ---
@@ -1075,6 +1116,64 @@ export function FileBrowser() {
     return [activeItem];
   }, [dialogState.delete, dialogState.activeItem, selectedItems, items]);
 
+  const ContextualMenu = () => {
+    if (!contextMenu) return null;
+
+    const { item } = contextMenu;
+    const isMultiSelect = selectedItems.size > 1 && selectedItems.has(item.id);
+
+    const menuItemClass = "relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent hover:text-accent-foreground";
+    const disabledMenuItemClass = "cursor-not-allowed opacity-50";
+    const separatorClass = "-mx-1 my-1 h-px bg-muted";
+
+    const exec = (action: () => void) => {
+        action();
+        setContextMenu(null);
+    };
+
+    const handleItemClick = (e: React.MouseEvent, action: () => void, disabled: boolean) => {
+        e.stopPropagation();
+        if (disabled) return;
+        exec(action);
+    };
+
+    return (
+        <div
+            style={{ top: contextMenu.y, left: contextMenu.x }}
+            className="fixed z-50 min-w-[14rem] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md animate-in fade-in-0 zoom-in-95"
+            onContextMenu={(e) => e.preventDefault()}
+            onClick={(e) => e.stopPropagation()}
+        >
+            <div onClick={(e) => handleItemClick(e, () => openDialog('preview', item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
+                <Info className="mr-2 h-4 w-4" />
+                <span>Información y vista previa</span>
+            </div>
+            <div onClick={(e) => handleItemClick(e, () => openDialog('share', item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
+                <Share2 className="mr-2 h-4 w-4" />
+                <span>Compartir</span>
+            </div>
+            <div className={separatorClass} />
+            <div onClick={(e) => handleItemClick(e, () => handleDownload(item), item.type === 'folder' || isMultiSelect)} className={cn(menuItemClass, (item.type === 'folder' || isMultiSelect) && disabledMenuItemClass)}>
+                <Download className="mr-2 h-4 w-4" />
+                <span>Descargar</span>
+            </div>
+            <div onClick={(e) => handleItemClick(e, () => handleCopy(item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
+                <Copy className="mr-2 h-4 w-4" />
+                <span>Hacer una copia</span>
+            </div>
+            <div onClick={(e) => handleItemClick(e, () => openDialog('rename', item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
+                <Edit className="mr-2 h-4 w-4" />
+                <span>Cambiar nombre</span>
+            </div>
+            <div className={separatorClass} />
+            <div onClick={(e) => handleItemClick(e, () => openDialog('delete', item), false)} className={cn(menuItemClass, "text-destructive hover:text-destructive hover:bg-destructive/10")}>
+                <Trash2 className="mr-2 h-4 w-4" />
+                <span>{isMultiSelect ? `Mover ${selectedItems.size} elementos a la papelera` : 'Mover a la papelera'}</span>
+            </div>
+        </div>
+    );
+  };
+
   return (
     <div className="p-4 sm:p-6 h-full flex flex-col gap-4" onClick={handleContainerClick}>
        <input
@@ -1204,6 +1303,7 @@ export function FileBrowser() {
                 <DraggableItem key={item.id} item={item}>
                   <Card 
                     onClick={(e) => handleItemClick(e, item, index)}
+                    onContextMenu={(e) => handleContextMenu(e, item)}
                     data-selected={selectedItems.has(item.id)}
                     className="group relative overflow-hidden cursor-pointer data-[selected=true]:ring-2 data-[selected=true]:ring-primary"
                   >
@@ -1239,9 +1339,10 @@ export function FileBrowser() {
                   <DraggableItem key={item.id} item={item}>
                     <TableRow 
                       onClick={(e) => handleItemClick(e, item, index)}
+                      onContextMenu={(e) => handleContextMenu(e, item)}
                       data-selected={selectedItems.has(item.id)}
                       className={cn(
-                        item.type === 'folder' ? 'cursor-pointer' : '',
+                        'cursor-pointer',
                         'data-[selected=true]:bg-accent/50'
                       )}
                     >
@@ -1271,6 +1372,8 @@ export function FileBrowser() {
             </div>
         )}
       </div>
+
+      <ContextualMenu />
 
       <NewFolderDialog
         open={dialogState.newFolder}
