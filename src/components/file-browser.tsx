@@ -336,42 +336,37 @@ export function FileBrowser() {
   const handleItemClick = (e: React.MouseEvent, item: FSItem, index: number) => {
     e.stopPropagation();
 
-    // If a timer is already running, it means this is the second click (a double click).
     if (clickTimeoutRef.current) {
-        clearTimeout(clickTimeoutRef.current);
-        clickTimeoutRef.current = null;
-        handleNavigate(item); // Perform double-click action
+      clearTimeout(clickTimeoutRef.current);
+      clickTimeoutRef.current = null;
+      handleNavigate(item);
     } else {
-        // This is the first click. Set a timer.
-        const { metaKey, ctrlKey, shiftKey } = e;
-        clickTimeoutRef.current = setTimeout(() => {
-            // Timer finished, so it was a single click. Perform selection.
-            const newSelected = new Set(selectedItems);
-            
-            if (metaKey || ctrlKey) {
-                if (newSelected.has(item.id)) {
-                    newSelected.delete(item.id);
-                } else {
-                    newSelected.add(item.id);
-                }
-            } else if (shiftKey && lastClickedIndex !== null) {
-                const start = Math.min(lastClickedIndex, index);
-                const end = Math.max(lastClickedIndex, index);
-                newSelected.clear();
-                for (let i = start; i <= end; i++) {
-                    if (filteredFiles[i]) newSelected.add(filteredFiles[i].id);
-                }
+      const { metaKey, ctrlKey, shiftKey } = e;
+      clickTimeoutRef.current = setTimeout(() => {
+        const newSelected = new Set(selectedItems);
+        
+        if (metaKey || ctrlKey) {
+            if (newSelected.has(item.id)) {
+                newSelected.delete(item.id);
             } else {
-                // For a simple click (no modifier), it becomes the only selected item.
-                newSelected.clear();
                 newSelected.add(item.id);
             }
+        } else if (shiftKey && lastClickedIndex !== null) {
+            const start = Math.min(lastClickedIndex, index);
+            const end = Math.max(lastClickedIndex, index);
+            // newSelected.clear(); // Keep existing selection on shift-click for some UX patterns, but clearing is simpler.
+            for (let i = start; i <= end; i++) {
+                if (filteredFiles[i]) newSelected.add(filteredFiles[i].id);
+            }
+        } else {
+            newSelected.clear();
+            newSelected.add(item.id);
+        }
 
-            setSelectedItems(newSelected);
-            setLastClickedIndex(index);
-
-            clickTimeoutRef.current = null; // Reset the timer ref
-        }, 200); // 200ms threshold
+        setSelectedItems(newSelected);
+        setLastClickedIndex(index);
+        clickTimeoutRef.current = null;
+      }, 200); 
     }
   };
 
@@ -382,36 +377,57 @@ export function FileBrowser() {
 
   // --- CRUD & Drag-n-Drop Operations ---
   
-  const handleMoveItem = useCallback((draggedItem: FSItem, targetFolderId: string | null) => {
-    if (!user || !firestore) return;
+  const handleMoveItems = useCallback((movedItems: FSItem[], targetFolderId: string | null) => {
+    if (!user || !firestore || movedItems.length === 0) return;
 
-    if (draggedItem.id === targetFolderId) {
-        return;
-    }
-    
-    const isFolder = 'parentId' in draggedItem.db_item;
-    const itemType = isFolder ? 'folders' : 'files';
-    const parentIdField = isFolder ? 'parentId' : 'folderId';
-
-    const currentParentId = isFolder ? draggedItem.db_item.parentId : draggedItem.db_item.folderId;
-    
-    if (currentParentId === targetFolderId) {
+    if (movedItems.some(item => item.id === targetFolderId && item.type === 'folder')) {
+        toast({
+            variant: 'destructive',
+            title: 'Invalid Move',
+            description: 'Cannot move items into a folder that is part of the selection.',
+        });
         return;
     }
 
-    const docRef = doc(firestore, `users/${user.uid}/${itemType}`, draggedItem.id);
+    const batch = writeBatch(firestore);
+    const movedItemIds = new Set<string>();
 
-    updateDocumentNonBlocking(docRef, {
-        [parentIdField]: targetFolderId,
-        updatedAt: serverTimestamp(),
+    movedItems.forEach(draggedItem => {
+        if (draggedItem.id === targetFolderId) return;
+
+        const isFolder = 'parentId' in draggedItem.db_item;
+        const itemType = isFolder ? 'folders' : 'files';
+        const parentIdField = isFolder ? 'parentId' : 'folderId';
+        const currentParentId = isFolder ? draggedItem.db_item.parentId : draggedItem.db_item.folderId;
+
+        if (currentParentId === targetFolderId) return;
+
+        const docRef = doc(firestore, `users/${user.uid}/${itemType}`, draggedItem.id);
+        batch.update(docRef, {
+            [parentIdField]: targetFolderId,
+            updatedAt: serverTimestamp(),
+        });
+        movedItemIds.add(draggedItem.id);
     });
 
-    setItems(prevItems => prevItems.filter(i => i.id !== draggedItem.id));
-    
-    toast({
-        title: 'Item Moved',
-        description: `"${draggedItem.name}" was moved successfully.`,
-    });
+    if (movedItemIds.size > 0) {
+        batch.commit().catch(error => {
+            console.error("Error moving items:", error);
+            toast({
+                variant: 'destructive',
+                title: 'Error',
+                description: 'Could not move items.',
+            });
+        });
+
+        setItems(prevItems => prevItems.filter(i => !movedItemIds.has(i.id)));
+        setSelectedItems(new Set()); 
+
+        toast({
+            title: movedItemIds.size > 1 ? `${movedItemIds.size} Items Moved` : 'Item Moved',
+            description: `Moved successfully.`,
+        });
+    }
   }, [user, firestore, toast]);
 
   const handleCreateFolder = (name: string) => {
@@ -468,7 +484,6 @@ export function FileBrowser() {
       name: newName,
       updatedAt: serverTimestamp(),
     });
-    // Optimistic update
     setItems(items.map(i => i.id === item.id ? { ...i, name: newName, modified: 'Just now' } : i));
     closeDialogs();
   };
@@ -490,10 +505,8 @@ export function FileBrowser() {
         title: 'Error',
         description: 'Could not move items to trash.',
       });
-      // Optionally revert optimistic update here
     });
   
-    // Optimistic update to remove the item from the current view
     setItems(items.filter(i => !itemsToDelete.some(d => d.id === i.id)));
     setSelectedItems(new Set());
     closeDialogs();
@@ -624,7 +637,13 @@ export function FileBrowser() {
 
     const [{ isDragging }, drag] = useDrag(() => ({
       type: ItemTypes.FS_ITEM,
-      item,
+      item: () => {
+        if (selectedItems.has(item.id)) {
+          const selectedItemsArray = items.filter(i => selectedItems.has(i.id));
+          return { draggedItems: selectedItemsArray };
+        }
+        return { draggedItems: [item] };
+      },
       collect: (monitor) => ({
         isDragging: monitor.isDragging(),
       }),
@@ -632,13 +651,17 @@ export function FileBrowser() {
 
     const [{ canDrop, isOver }, drop] = useDrop(() => ({
       accept: ItemTypes.FS_ITEM,
-      drop: (draggedItem: FSItem) => {
+      drop: (payload: { draggedItems: FSItem[] }) => {
         if (item.type === 'folder') {
-          handleMoveItem(draggedItem, item.id);
+          handleMoveItems(payload.draggedItems, item.id);
         }
       },
-      canDrop: (draggedItem: FSItem) => {
-        return item.type === 'folder' && draggedItem.id !== item.id;
+      canDrop: (payload: { draggedItems: FSItem[] }) => {
+        if (item.type !== 'folder') return false;
+        if (payload.draggedItems.some(draggedItem => draggedItem.id === item.id)) {
+            return false;
+        }
+        return true;
       },
       collect: (monitor) => ({
         isOver: monitor.isOver(),
@@ -716,21 +739,19 @@ export function FileBrowser() {
   
   const [{ isOverRoot }, dropRoot] = useDrop(() => ({
     accept: ItemTypes.FS_ITEM,
-    drop: (draggedItem: FSItem) => {
-      handleMoveItem(draggedItem, currentFolder.id);
+    drop: (payload: { draggedItems: FSItem[] }) => {
+      handleMoveItems(payload.draggedItems, currentFolder.id);
     },
     collect: (monitor) => ({
       isOverRoot: monitor.isOver(),
     }),
-  }), [currentFolder.id, handleMoveItem]);
+  }), [currentFolder.id, handleMoveItems]);
 
   const shouldShowLoadMore = hasMoreFolders || hasMoreFiles;
 
   const itemsForDeleteDialog = useMemo(() => {
     if (!dialogState.delete || !dialogState.activeItem) return [];
     const activeItem = dialogState.activeItem;
-    // If the item triggering the dialog is part of the selection, use all selected items.
-    // Otherwise, just use the single active item.
     if (selectedItems.has(activeItem.id)) {
       return items.filter(i => selectedItems.has(i.id));
     }
