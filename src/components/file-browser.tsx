@@ -33,6 +33,7 @@ import {
   increment,
   QueryConstraint,
   Timestamp,
+  writeBatch,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
 import { formatDistanceToNow } from 'date-fns';
@@ -44,7 +45,6 @@ import {
   useFirestore,
   addDocumentNonBlocking,
   updateDocumentNonBlocking,
-  deleteDocumentNonBlocking,
 } from '@/firebase';
 import type { FSItem, FSItemType, DbFile, DbFolder } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
@@ -167,6 +167,10 @@ export function FileBrowser() {
   const [hasMoreFolders, setHasMoreFolders] = useState(true);
   const [hasMoreFiles, setHasMoreFiles] = useState(true);
 
+  // --- Selection State ---
+  const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
+  const [lastClickedIndex, setLastClickedIndex] = useState<number | null>(null);
+
   const loadItems = useCallback(async (loadMore = false) => {
     if (!user || !firestore) return;
     
@@ -284,6 +288,11 @@ export function FileBrowser() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, firestore, currentFolder.id]);
 
+  useEffect(() => {
+    // Clear selection when path changes
+    setSelectedItems(new Set());
+    setLastClickedIndex(null);
+  }, [currentFolder.id]);
 
   const filteredFiles = useMemo(() =>
     items.filter(item => item.name.toLowerCase().includes(searchQuery.toLowerCase())),
@@ -307,6 +316,43 @@ export function FileBrowser() {
       delete: false,
       activeItem: null,
     });
+  };
+
+  // --- Selection & Click Handling ---
+  const handleItemClick = (e: React.MouseEvent, item: FSItem, index: number) => {
+    e.stopPropagation();
+    const newSelected = new Set(selectedItems);
+
+    if (e.metaKey || e.ctrlKey) {
+      if (newSelected.has(item.id)) {
+        newSelected.delete(item.id);
+      } else {
+        newSelected.add(item.id);
+      }
+    } else if (e.shiftKey && lastClickedIndex !== null) {
+      const start = Math.min(lastClickedIndex, index);
+      const end = Math.max(lastClickedIndex, index);
+      // First clear then add range. A more complex implementation could preserve other selected items.
+      newSelected.clear(); 
+      for (let i = start; i <= end; i++) {
+        if(filteredFiles[i]) newSelected.add(filteredFiles[i].id);
+      }
+    } else {
+      if (newSelected.has(item.id) && newSelected.size > 1) {
+        // Clicking an already selected item in a multi-selection does nothing
+      } else {
+        newSelected.clear();
+        newSelected.add(item.id);
+      }
+    }
+
+    setSelectedItems(newSelected);
+    setLastClickedIndex(index);
+  };
+
+  const handleContainerClick = () => {
+    setSelectedItems(new Set());
+    setLastClickedIndex(null);
   };
 
   // --- CRUD & Drag-n-Drop Operations ---
@@ -341,7 +387,7 @@ export function FileBrowser() {
         title: 'Item Moved',
         description: `"${draggedItem.name}" was moved successfully.`,
     });
-  }, [user, firestore, setItems, toast]);
+  }, [user, firestore, toast]);
 
   const handleCreateFolder = (name: string) => {
     if (!user || !firestore) return;
@@ -353,7 +399,6 @@ export function FileBrowser() {
       trashedAt: null,
     };
   
-    const foldersColRef = collection(firestore, `users/${user.uid}/folders`);
     addDocumentNonBlocking(foldersColRef, { ...newFolderData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
       .then((docRef) => {
         if (!docRef) return;
@@ -402,22 +447,29 @@ export function FileBrowser() {
     closeDialogs();
   };
   
-  const handleDelete = () => {
-    if (!dialogState.activeItem || !user || !firestore) return;
+  const handleDelete = (itemsToDelete: FSItem[]) => {
+    if (!user || !firestore || itemsToDelete.length === 0) return;
   
-    const item = dialogState.activeItem;
-    const itemType = item.type === 'folder' ? 'folders' : 'files';
-    const docRef = doc(firestore, 'users', user.uid, itemType, item.id);
+    const batch = writeBatch(firestore);
+    itemsToDelete.forEach(item => {
+      const itemType = item.type === 'folder' ? 'folders' : 'files';
+      const docRef = doc(firestore, 'users', user.uid, itemType, item.id);
+      batch.update(docRef, { trashedAt: serverTimestamp() });
+    });
   
-    // Instead of deleting, we update the document to mark it as trashed.
-    updateDocumentNonBlocking(docRef, {
-      trashedAt: serverTimestamp(),
+    batch.commit().catch(error => {
+      console.error("Error trashing items:", error);
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: 'Could not move items to trash.',
+      });
+      // Optionally revert optimistic update here
     });
   
     // Optimistic update to remove the item from the current view
-    setItems(items.filter(i => i.id !== item.id));
-  
-    // We don't delete from storage or update usage, as the file is now in the "trash"
+    setItems(items.filter(i => !itemsToDelete.some(d => d.id === i.id)));
+    setSelectedItems(new Set());
     closeDialogs();
   };
   
@@ -580,35 +632,38 @@ export function FileBrowser() {
     });
   };
 
-  const renderFileActions = (item: FSItem) => (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" className="h-8 w-8 p-0">
-          <span className="sr-only">Open menu</span>
-          <MoreVertical className="h-4 w-4" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => openDialog('share', item)}>
-          <Share2 className="mr-2 h-4 w-4" />
-          Share
-        </DropdownMenuItem>
-        <DropdownMenuItem>
-          <Download className="mr-2 h-4 w-4" />
-          Download
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => openDialog('rename', item)}>
-          <Edit className="mr-2 h-4 w-4" />
-          Rename
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem className="text-destructive" onClick={() => openDialog('delete', item)}>
-          <Trash2 className="mr-2 h-4 w-4" />
-          Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const renderFileActions = (item: FSItem) => {
+    const isMultiSelect = selectedItems.size > 1 && selectedItems.has(item.id);
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" className="h-8 w-8 p-0" onClick={(e) => e.stopPropagation()}>
+            <span className="sr-only">Open menu</span>
+            <MoreVertical className="h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenuItem onClick={() => openDialog('share', item)} disabled={isMultiSelect}>
+            <Share2 className="mr-2 h-4 w-4" />
+            Share
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={isMultiSelect}>
+            <Download className="mr-2 h-4 w-4" />
+            Download
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => openDialog('rename', item)} disabled={isMultiSelect}>
+            <Edit className="mr-2 h-4 w-4" />
+            Rename
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem className="text-destructive" onClick={() => openDialog('delete', item)}>
+            <Trash2 className="mr-2 h-4 w-4" />
+            {isMultiSelect ? `Delete ${selectedItems.size} items` : 'Delete'}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
   
   const renderSkeleton = (count: number) => {
     return Array.from({ length: count }).map((_, i) => (
@@ -645,8 +700,19 @@ export function FileBrowser() {
 
   const shouldShowLoadMore = hasMoreFolders || hasMoreFiles;
 
+  const itemsForDeleteDialog = useMemo(() => {
+    if (!dialogState.delete || !dialogState.activeItem) return [];
+    const activeItem = dialogState.activeItem;
+    // If the item triggering the dialog is part of the selection, use all selected items.
+    // Otherwise, just use the single active item.
+    if (selectedItems.has(activeItem.id)) {
+      return items.filter(i => selectedItems.has(i.id));
+    }
+    return [activeItem];
+  }, [dialogState.delete, dialogState.activeItem, selectedItems, items]);
+
   return (
-    <div className="p-4 sm:p-6 h-full flex flex-col gap-4">
+    <div className="p-4 sm:p-6 h-full flex flex-col gap-4" onClick={handleContainerClick}>
        <input
             type="file"
             ref={fileInputRef}
@@ -742,9 +808,14 @@ export function FileBrowser() {
         {!isLoading || items.length > 0 ? (
           view === 'grid' ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-4">
-              {filteredFiles.map((item) => (
+              {filteredFiles.map((item, index) => (
                 <DraggableItem key={item.id} item={item}>
-                  <Card onDoubleClick={() => handleNavigate(item)} className="group relative overflow-hidden cursor-pointer">
+                  <Card 
+                    onDoubleClick={() => handleNavigate(item)} 
+                    onClick={(e) => handleItemClick(e, item, index)}
+                    data-selected={selectedItems.has(item.id)}
+                    className="group relative overflow-hidden cursor-pointer data-[selected=true]:ring-2 data-[selected=true]:ring-primary"
+                  >
                     <CardHeader className="p-0 items-center justify-center aspect-square">
                       <div className="w-16 h-16">{getFileIcon(item.type)}</div>
                     </CardHeader>
@@ -773,9 +844,17 @@ export function FileBrowser() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredFiles.map((item) => (
+                {filteredFiles.map((item, index) => (
                   <DraggableItem key={item.id} item={item}>
-                    <TableRow onDoubleClick={() => handleNavigate(item)} className={item.type === 'folder' ? 'cursor-pointer' : ''}>
+                    <TableRow 
+                      onDoubleClick={() => handleNavigate(item)}
+                      onClick={(e) => handleItemClick(e, item, index)}
+                      data-selected={selectedItems.has(item.id)}
+                      className={cn(
+                        item.type === 'folder' ? 'cursor-pointer' : '',
+                        'data-[selected=true]:bg-accent/50'
+                      )}
+                    >
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
                             <div className="w-6 h-6">{getFileIcon(item.type)}</div>
@@ -822,8 +901,8 @@ export function FileBrowser() {
       <DeleteDialog
         open={dialogState.delete}
         onOpenChange={closeDialogs}
-        onConfirm={handleDelete}
-        itemName={dialogState.activeItem?.name || ''}
+        onConfirm={() => handleDelete(itemsForDeleteDialog)}
+        items={itemsForDeleteDialog}
       />
     </div>
   );

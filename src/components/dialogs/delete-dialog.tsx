@@ -10,24 +10,31 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import type { FSItem } from '@/lib/types';
 
 interface DeleteDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
-  itemName: string;
+  items: FSItem[];
 }
 
-export function DeleteDialog({ open, onOpenChange, onConfirm, itemName }: DeleteDialogProps) {
+export function DeleteDialog({ open, onOpenChange, onConfirm, items }: DeleteDialogProps) {
+  if (items.length === 0) return null;
+
+  const isMultiDelete = items.length > 1;
+  const title = isMultiDelete
+    ? `Permanently delete ${items.length} items?`
+    : `Permanently delete "${items[0].name}"?`;
+  const description =
+    'This action cannot be undone. The items will be moved to the trash.';
+
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-          <AlertDialogDescription>
-            This action cannot be undone. This will permanently delete "{itemName}"
-            and remove its data from our servers.
-          </AlertDialogDescription>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
