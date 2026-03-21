@@ -23,6 +23,8 @@ import {
   Share2,
   Trash2,
   Terminal,
+  Copy,
+  Info,
 } from 'lucide-react';
 import {
   collection,
@@ -593,18 +595,138 @@ export function FileBrowser() {
       batch.update(docRef, { trashedAt: serverTimestamp() });
     });
   
-    batch.commit().catch(error => {
+    batch.commit().then(() => {
+        const message = itemsToDelete.length > 1
+            ? `${itemsToDelete.length} elementos movidos a la papelera.`
+            : `"${itemsToDelete[0].name}" movido a la papelera.`;
+        toast({
+            title: 'Movido a la papelera',
+            description: message,
+        });
+    }).catch(error => {
       console.error("Error trashing items:", error);
       toast({
         variant: 'destructive',
         title: 'Error',
-        description: 'Could not move items to trash.',
+        description: 'No se pudieron mover los elementos a la papelera.',
       });
     });
   
     setItems(items.filter(i => !itemsToDelete.some(d => d.id === i.id)));
     setSelectedItems(new Set());
     closeDialogs();
+  };
+
+  const handleCopy = async (itemToCopy: FSItem) => {
+    if (!user || !firestore) return;
+
+    const isFolder = itemToCopy.type === 'folder';
+    const newName = `Copia de ${itemToCopy.name}`;
+
+    try {
+        let newItem: FSItem;
+        const now = new Timestamp(Date.now() / 1000, 0);
+
+        if (isFolder) {
+            const folder = itemToCopy.db_item as DbFolder;
+            const newFolderData: Omit<DbFolder, 'id'> = {
+                name: newName,
+                ownerId: folder.ownerId,
+                parentId: folder.parentId,
+                trashedAt: null,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+            };
+            
+            const colRef = collection(firestore, `users/${user.uid}/folders`);
+            const docRef = await addDoc(colRef, newFolderData);
+
+            newItem = {
+                id: docRef.id,
+                name: newName,
+                type: 'folder',
+                size: '-',
+                modified: 'Justo ahora',
+                owner: 'Tú',
+                db_item: { ...newFolderData, id: docRef.id, createdAt: now, updatedAt: now } as DbFolder,
+            };
+
+        } else { // It's a file
+            const file = itemToCopy.db_item as DbFile;
+            const newFileData: Omit<DbFile, 'id'> = {
+                name: newName,
+                ownerId: file.ownerId,
+                folderId: file.folderId,
+                sizeBytes: file.sizeBytes,
+                mimeType: file.mimeType,
+                storagePath: file.storagePath, // Point to same file
+                trashedAt: null,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+            };
+
+            const colRef = collection(firestore, `users/${user.uid}/files`);
+            const docRef = await addDoc(colRef, newFileData);
+
+            newItem = {
+                id: docRef.id,
+                name: newName,
+                type: getFileTypeFromMime(newFileData.mimeType),
+                size: formatBytes(newFileData.sizeBytes),
+                modified: 'Justo ahora',
+                owner: 'Tú',
+                db_item: { ...newFileData, id: docRef.id, createdAt: now, updatedAt: now } as DbFile,
+            };
+        }
+        
+        setItems(prevItems => [...prevItems, newItem].sort((a, b) => a.name.localeCompare(b.name)));
+        toast({ title: 'Elemento copiado', description: `Se ha creado "${newName}".` });
+
+    } catch (error) {
+        console.error("Copy failed:", error);
+        toast({
+            variant: 'destructive',
+            title: 'Error al copiar',
+            description: 'No se ha podido crear la copia.',
+        });
+    }
+  };
+
+  const handleDownload = async (item: FSItem) => {
+      if (!storage || item.type === 'folder' || !('storagePath' in item.db_item)) return;
+      
+      const toastRef = toast({ title: 'Preparando descarga...', description: `"${item.name}" empezará a descargarse en breve.` });
+      try {
+          const fileRef = storageRef(storage, (item.db_item as DbFile).storagePath);
+          const url = await getDownloadURL(fileRef);
+
+          const response = await fetch(url);
+          if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+          const blob = await response.blob();
+          
+          const link = document.createElement('a');
+          link.href = window.URL.createObjectURL(blob);
+          link.download = item.name;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          window.URL.revokeObjectURL(link.href);
+
+          toastRef.update({
+            id: toastRef.id,
+            title: 'Descarga iniciada',
+            description: `Se está descargando "${item.name}".`
+          });
+
+      } catch (error) {
+          console.error("Download failed:", error);
+          toastRef.update({
+            id: toastRef.id,
+            variant: 'destructive',
+            title: 'Error en la descarga',
+            description: `No se pudo descargar "${item.name}".`,
+          });
+      }
   };
   
   const handleSingleFileUpload = async (file: File) => {
@@ -873,27 +995,36 @@ export function FileBrowser() {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" className="h-8 w-8 p-0" onClick={(e) => e.stopPropagation()}>
-            <span className="sr-only">Open menu</span>
+            <span className="sr-only">Abrir menú</span>
             <MoreVertical className="h-4 w-4" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenuItem onClick={() => openDialog('preview', item)} disabled={isMultiSelect}>
+            <Info className="mr-2 h-4 w-4" />
+            <span>Información y vista previa</span>
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => openDialog('share', item)} disabled={isMultiSelect}>
             <Share2 className="mr-2 h-4 w-4" />
-            Share
+            <span>Compartir</span>
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={isMultiSelect}>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => handleDownload(item)} disabled={item.type === 'folder' || isMultiSelect}>
             <Download className="mr-2 h-4 w-4" />
-            Download
+            <span>Descargar</span>
+          </DropdownMenuItem>
+           <DropdownMenuItem onClick={() => handleCopy(item)} disabled={isMultiSelect}>
+            <Copy className="mr-2 h-4 w-4" />
+            <span>Hacer una copia</span>
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => openDialog('rename', item)} disabled={isMultiSelect}>
             <Edit className="mr-2 h-4 w-4" />
-            Rename
+            <span>Cambiar nombre</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem className="text-destructive" onClick={() => openDialog('delete', item)}>
             <Trash2 className="mr-2 h-4 w-4" />
-            {isMultiSelect ? `Delete ${selectedItems.size} items` : 'Delete'}
+            {isMultiSelect ? `Mover ${selectedItems.size} elementos a la papelera` : 'Mover a la papelera'}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

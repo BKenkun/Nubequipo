@@ -23,11 +23,10 @@ export function DeleteDialog({ open, onOpenChange, onConfirm, items }: DeleteDia
   if (items.length === 0) return null;
 
   const isMultiDelete = items.length > 1;
-  const title = isMultiDelete
-    ? `Permanently delete ${items.length} items?`
-    : `Permanently delete "${items[0].name}"?`;
-  const description =
-    'This action cannot be undone. The items will be moved to the trash.';
+  const title = '¿Mover a la papelera?';
+  const description = isMultiDelete
+    ? `Se moverán ${items.length} elementos a la papelera.`
+    : `El elemento "${items[0].name}" se moverá a la papelera.`;
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -37,8 +36,8 @@ export function DeleteDialog({ open, onOpenChange, onConfirm, items }: DeleteDia
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>Delete</AlertDialogAction>
+          <AlertDialogCancel>Cancelar</AlertDialogCancel>
+          <AlertDialogAction onClick={onConfirm}>Mover a la papelera</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
