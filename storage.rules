@@ -1,24 +1,20 @@
-
 rules_version = '2';
-
 service firebase.storage {
   match /b/{bucket}/o {
     // WARNING: Insecure rule. Allows any signed-in user to read/write all files.
     // This is to unblock development as requested, but should be replaced with
     // the more secure ownership-based rules before going to production.
-    match /{allPaths=**} {
-      allow read, write: if request.auth != null;
-    }
+    // match /{allPaths=**} {
+    //   allow read, write: if request.auth != null;
+    // }
 
-    /*
     // --- SECURE OWNERSHIP-BASED RULES (Recommended for Production) ---
-    // This is the recommended secure configuration.
-    // Re-enable this block and remove the insecure rule above for production.
+    // Esta es la configuración segura recomendada.
+    // Vuelve a habilitar este bloque y elimina la regla insegura anterior para producción.
     match /users/{userId}/files/{fileName} {
-      // Allow create, read, update, and delete only if the user is authenticated
-      // and their UID matches the {userId} in the file path.
+      // Permite crear, leer, actualizar y eliminar solo si el usuario está autenticado
+      // y su UID coincide con el {userId} en la ruta del archivo.
       allow create, read, update, delete: if request.auth != null && request.auth.uid == userId;
     }
-    */
   }
 }

@@ -1,4 +1,3 @@
-
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -21,7 +20,6 @@ service cloud.firestore {
      * - Writes are protected by validating that denormalized ownership fields
      *   (e.g., `ownerId`) match the authenticated user, ensuring data integrity.
      * - Deletes and updates require the document to exist, preventing errors.
-     * - List operations are limited to 10 documents to prevent abuse.
      *
      * Denormalization for Authorization: The rules rely on denormalized
      * ownership fields like `ownerId` on every document within the /users/{userId}
@@ -100,7 +98,7 @@ service cloud.firestore {
      */
     match /users/{userId}/folders/{folderId} {
       allow get: if isOwner(userId);
-      allow list: if isOwner(userId) && request.query.limit <= 10;
+      allow list: if isOwner(userId);
       allow create: if isOwner(userId)
                     && request.resource.data.ownerId == userId;
       allow update: if isExistingOwner(userId)
@@ -118,7 +116,7 @@ service cloud.firestore {
      */
     match /users/{userId}/files/{fileId} {
       allow get: if isOwner(userId);
-      allow list: if isOwner(userId) && request.query.limit <= 10;
+      allow list: if isOwner(userId);
       allow create: if isOwner(userId)
                     && request.resource.data.ownerId == userId;
       allow update: if isExistingOwner(userId)

@@ -87,6 +87,7 @@ import { NewFolderDialog } from './dialogs/new-folder-dialog';
 import { ShareDialog } from './dialogs/share-dialog';
 import { RenameDialog } from './dialogs/rename-dialog';
 import { DeleteDialog } from './dialogs/delete-dialog';
+import { PreviewDialog } from './dialogs/preview-dialog';
 
 
 // --- Helper Functions ---
@@ -112,7 +113,7 @@ const getFileTypeFromMime = (mimeType: string): FSItemType => {
   return 'other';
 };
 
-const getFileIcon = (type: FSItemType) => {
+export const getFileIcon = (type: FSItemType) => {
   switch (type) {
     case 'folder':
       return <FolderIcon className="w-full h-full text-blue-500" />;
@@ -213,6 +214,7 @@ export function FileBrowser() {
     share: false,
     rename: false,
     delete: false,
+    preview: false,
     activeItem: null as FSItem | null,
   });
 
@@ -381,7 +383,7 @@ export function FileBrowser() {
   // --- Dialog Management ---
 
   const openDialog = (
-    dialog: 'newFolder' | 'share' | 'rename' | 'delete',
+    dialog: 'newFolder' | 'share' | 'rename' | 'delete' | 'preview',
     item: FSItem | null = null
   ) => {
     setDialogState({ ...dialogState, [dialog]: true, activeItem: item });
@@ -393,18 +395,37 @@ export function FileBrowser() {
       share: false,
       rename: false,
       delete: false,
+      preview: false,
       activeItem: null,
     });
   };
 
+  // --- Navigation ---
+  const handleNavigate = (item: FSItem) => {
+    if (item.type !== 'folder') return;
+    setPath((prev) => [...prev, { id: item.id, name: item.name }]);
+  };
+
+  const handleBreadcrumbClick = (index: number) => {
+    setPath((prev) => prev.slice(0, index + 1));
+  };
+  
   // --- Selection & Click Handling ---
+  const handleDoubleClick = (item: FSItem) => {
+    if (item.type === 'folder') {
+      handleNavigate(item);
+    } else {
+      openDialog('preview', item);
+    }
+  };
+  
   const handleItemClick = (e: React.MouseEvent, item: FSItem, index: number) => {
     e.stopPropagation();
 
     if (clickTimeoutRef.current) {
       clearTimeout(clickTimeoutRef.current);
       clickTimeoutRef.current = null;
-      handleNavigate(item);
+      handleDoubleClick(item);
     } else {
       const { metaKey, ctrlKey, shiftKey } = e;
       clickTimeoutRef.current = setTimeout(() => {
@@ -682,18 +703,6 @@ export function FileBrowser() {
       fileInputRef.current.value = '';
     }
   };
-
-
-  // --- Navigation ---
-  const handleNavigate = (item: FSItem) => {
-    if (item.type !== 'folder') return;
-    setPath((prev) => [...prev, { id: item.id, name: item.name }]);
-  };
-
-  const handleBreadcrumbClick = (index: number) => {
-    setPath((prev) => prev.slice(0, index + 1));
-  };
-
 
   // --- Rendering ---
   
@@ -1013,6 +1022,11 @@ export function FileBrowser() {
         onOpenChange={closeDialogs}
         onConfirm={() => handleDelete(itemsForDeleteDialog)}
         items={itemsForDeleteDialog}
+      />
+       <PreviewDialog
+        open={dialogState.preview}
+        onOpenChange={closeDialogs}
+        item={dialogState.activeItem}
       />
     </div>
   );

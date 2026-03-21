@@ -1,0 +1,13 @@
+{
+  "projects": {
+    "default": "studio-4520315525-d4ced"
+  },
+  "targets": {},
+  "etags": {
+    "studio-4520315525-d4ced": {
+      "extensionInstances": {
+        "storage-resize-images": "30c79fd94c6012ab0749d97baa578da5c9310ccdc6cbdf39323c2d5f6eac5606"
+      }
+    }
+  }
+}
