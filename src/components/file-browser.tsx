@@ -149,17 +149,38 @@ const ItemThumbnail = ({ item }: { item: FSItem }) => {
         }
 
         setIsLoading(true);
-        const fileRef = storageRef(storage, (item.db_item as DbFile).storagePath);
-        getDownloadURL(fileRef)
+        
+        const originalPath = (item.db_item as DbFile).storagePath;
+        const lastDotIndex = originalPath.lastIndexOf('.');
+        const pathWithoutExtension = originalPath.substring(0, lastDotIndex);
+        const extension = originalPath.substring(lastDotIndex);
+        // Assuming user sets up a 200x200 resize
+        const resizedPath = `${pathWithoutExtension}_200x200${extension}`;
+
+        const resizedFileRef = storageRef(storage, resizedPath);
+
+        getDownloadURL(resizedFileRef)
             .then(url => {
-                if (isMounted) setImageUrl(url);
+                if (isMounted) {
+                    setImageUrl(url);
+                    setIsLoading(false);
+                }
             })
             .catch(error => {
-                console.error("Error getting download URL for thumbnail:", error);
-                if (isMounted) setImageUrl(null);
-            })
-            .finally(() => {
-                if (isMounted) setIsLoading(false);
+                // If resized doesn't exist, fall back to original
+                console.warn(`Resized image not found for ${originalPath}, falling back to original. Error: ${error.code}`);
+                const originalFileRef = storageRef(storage, originalPath);
+                getDownloadURL(originalFileRef)
+                    .then(url => {
+                        if (isMounted) setImageUrl(url);
+                    })
+                    .catch(err => {
+                        console.error("Error getting download URL for original image:", err);
+                        if (isMounted) setImageUrl(null);
+                    })
+                    .finally(() => {
+                        if (isMounted) setIsLoading(false);
+                    });
             });
         
         return () => { isMounted = false; };
