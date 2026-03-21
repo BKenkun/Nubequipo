@@ -33,6 +33,7 @@ import {
   increment,
   QueryConstraint,
   Timestamp,
+  addDoc,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
 import { formatDistanceToNow } from 'date-fns';
@@ -387,26 +388,23 @@ export function FileBrowser() {
     // We don't delete from storage or update usage, as the file is now in the "trash"
     closeDialogs();
   };
-
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file || !user || !storage || !firestore) {
-      return;
-    }
   
+  const uploadFile = (file: File) => {
+    if (!user || !storage || !firestore) return;
+
     const toastRef = toast({
       title: 'Uploading...',
       description: `Your file "${file.name}" is being uploaded.`,
     });
-  
+
     const uniqueFileName = `${new Date().getTime()}-${file.name}`;
     const fileRefPath = `users/${user.uid}/files/${uniqueFileName}`;
     const sRef = storageRef(storage, fileRefPath);
-  
+
     uploadBytes(sRef, file)
       .then((uploadTask) => {
         const metadata = uploadTask.metadata;
-  
+
         const fileDocData: Omit<DbFile, 'id'> = {
           name: file.name,
           ownerId: user.uid,
@@ -418,22 +416,22 @@ export function FileBrowser() {
           storagePath: sRef.fullPath,
           trashedAt: null,
         };
-  
+
         const filesColRef = collection(firestore, `users/${user.uid}/files`);
-  
+
         addDocumentNonBlocking(filesColRef, fileDocData)
           .then((docRef) => {
             if (!docRef) {
               toastRef.update({
                 id: toastRef.id,
                 title: 'Upload Failed',
-                description: 'Could not save file metadata. Check permissions.',
+                description: `Could not save metadata for "${file.name}".`,
                 variant: 'destructive',
               });
               deleteObject(sRef).catch((e) => console.error("Orphaned file cleanup failed:", e));
               return;
             }
-  
+
             const now = Timestamp.now();
             const newFileItem: FSItem = {
               id: docRef.id,
@@ -449,13 +447,13 @@ export function FileBrowser() {
                 updatedAt: now,
               } as DbFile,
             };
-  
+
             setItems((prevItems) => [...prevItems, newFileItem].sort((a, b) => a.name.localeCompare(b.name)));
-  
+
             const userDocRef = doc(firestore, 'users', user.uid);
             const sizeInMb = metadata.size / (1024 * 1024);
             updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(sizeInMb) });
-  
+
             toastRef.update({
               id: toastRef.id,
               title: 'Upload Successful!',
@@ -467,7 +465,7 @@ export function FileBrowser() {
             toastRef.update({
               id: toastRef.id,
               title: 'Upload Failed',
-              description: 'There was a problem saving file information.',
+              description: `There was a problem saving information for "${file.name}".`,
               variant: 'destructive',
             });
             deleteObject(sRef).catch((e) => console.error("Orphaned file cleanup failed:", e));
@@ -478,16 +476,27 @@ export function FileBrowser() {
         toastRef.update({
           id: toastRef.id,
           title: 'Upload Failed',
-          description: 'There was a problem uploading your file.',
+          description: `There was a problem uploading your file "${file.name}".`,
           variant: 'destructive',
         });
-      })
-      .finally(() => {
-        if (fileInputRef.current) {
-          fileInputRef.current.value = '';
-        }
       });
   };
+
+  const handleFilesUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files;
+    if (!files || files.length === 0 || !user || !storage || !firestore) {
+      return;
+    }
+
+    Array.from(files).forEach(file => {
+      uploadFile(file);
+    });
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
 
   // --- Navigation ---
   const handleNavigate = (item: FSItem) => {
@@ -562,8 +571,9 @@ export function FileBrowser() {
        <input
             type="file"
             ref={fileInputRef}
-            onChange={handleFileUpload}
+            onChange={handleFilesUpload}
             className="hidden"
+            multiple
         />
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <Breadcrumb>
