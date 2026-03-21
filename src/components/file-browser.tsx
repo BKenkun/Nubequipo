@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import Image from 'next/image';
 import {
   Download,
   Edit,
@@ -35,7 +36,7 @@ import {
   Timestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
+import { ref as storageRef, uploadBytes, deleteObject, getDownloadURL } from 'firebase/storage';
 import { formatDistanceToNow } from 'date-fns';
 import { useDrag, useDrop } from 'react-dnd';
 
@@ -133,6 +134,49 @@ const getFileIcon = (type: FSItemType) => {
 const ItemTypes = {
   FS_ITEM: 'fs-item',
 };
+
+// --- Thumbnail Component ---
+const ItemThumbnail = ({ item }: { item: FSItem }) => {
+    const [imageUrl, setImageUrl] = useState<string | null>(null);
+    const [isLoading, setIsLoading] = useState(true);
+    const storage = useStorage();
+
+    useEffect(() => {
+        let isMounted = true;
+        if (item.type !== 'image' || !storage || !('storagePath' in item.db_item)) {
+            setIsLoading(false);
+            return;
+        }
+
+        setIsLoading(true);
+        const fileRef = storageRef(storage, (item.db_item as DbFile).storagePath);
+        getDownloadURL(fileRef)
+            .then(url => {
+                if (isMounted) setImageUrl(url);
+            })
+            .catch(error => {
+                console.error("Error getting download URL for thumbnail:", error);
+                if (isMounted) setImageUrl(null);
+            })
+            .finally(() => {
+                if (isMounted) setIsLoading(false);
+            });
+        
+        return () => { isMounted = false; };
+    }, [item, storage]);
+
+    if (item.type === 'image') {
+        if (isLoading) {
+            return <Skeleton className="h-full w-full" />;
+        }
+        if (imageUrl) {
+            return <Image src={imageUrl} alt={item.name} layout="fill" objectFit="cover" />;
+        }
+    }
+
+    return <div className="w-16 h-16">{getFileIcon(item.type)}</div>;
+};
+
 
 // --- Main Component ---
 
@@ -862,8 +906,8 @@ export function FileBrowser() {
                     data-selected={selectedItems.has(item.id)}
                     className="group relative overflow-hidden cursor-pointer data-[selected=true]:ring-2 data-[selected=true]:ring-primary"
                   >
-                    <CardHeader className="p-0 items-center justify-center aspect-square">
-                      <div className="w-16 h-16">{getFileIcon(item.type)}</div>
+                    <CardHeader className="relative p-0 items-center justify-center aspect-square">
+                      <ItemThumbnail item={item} />
                     </CardHeader>
                     <CardContent className="p-2">
                       <CardTitle className="text-sm font-medium leading-none truncate">{item.name}</CardTitle>
