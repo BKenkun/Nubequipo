@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
-import { useFirestore, useStorage, useUser } from '@/firebase';
+import { useFirestore, useStorage, useUser, useMemoFirebase } from '@/firebase';
 import type { FSItem, DbFileVersion } from '@/lib/types';
 import { getDownloadURL, ref as storageRef } from 'firebase/storage';
 import { getFileIcon, formatBytes } from '../file-browser';
@@ -165,16 +165,18 @@ const DetailsPane = ({ item }: { item: FSItem }) => {
 const VersionHistoryPane = ({ item }: { item: FSItem }) => {
   const firestore = useFirestore();
   const { user } = useUser();
-  const versionsQuery =
-    firestore && user && item.type !== 'folder'
+  
+  const versionsQuery = useMemoFirebase(() => 
+    (firestore && user && item.type !== 'folder'
       ? query(
           collection(firestore, `users/${user.uid}/files/${item.id}/history`),
           orderBy('createdAt', 'desc')
         )
-      : null;
-
-  // HACK: Casting to any because useCollection has issues with memoized query
-  const { data: versions, isLoading } = useCollection<DbFileVersion>(versionsQuery as any);
+      : null),
+    [firestore, user, item.id, item.type]
+  );
+  
+  const { data: versions, isLoading } = useCollection<DbFileVersion>(versionsQuery);
 
   return (
      <div className="p-4 h-full overflow-y-auto">
@@ -186,7 +188,7 @@ const VersionHistoryPane = ({ item }: { item: FSItem }) => {
       <ul className="space-y-2">
         {versions?.map(version => (
           <li key={version.id} className="p-2 border rounded-md bg-muted/50">
-            <p className="text-sm font-medium">Version from {version.createdAt ? format(version.createdAt.toDate(), 'PPp') : 'Unknown'}</p>
+            <p className="text-sm font-medium">Version from {version.createdAt instanceof Timestamp ? format(version.createdAt.toDate(), 'PPp') : 'Unknown'}</p>
             <p className="text-xs text-muted-foreground">{formatBytes(version.sizeBytes)}</p>
           </li>
         ))}
