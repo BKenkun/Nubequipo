@@ -286,10 +286,13 @@ export function FileBrowser() {
   // --- Data Fetching & Pagination State ---
   const [items, setItems] = useState<FSItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [lastFolder, setLastFolder] = useState<QueryDocumentSnapshot | null>(null);
-  const [lastFile, setLastFile] = useState<QueryDocumentSnapshot | null>(null);
-  const [hasMoreFolders, setHasMoreFolders] = useState(true);
-  const [hasMoreFiles, setHasMoreFiles] = useState(true);
+  const paginationRef = useRef({
+    lastFolder: null as QueryDocumentSnapshot | null,
+    lastFile: null as QueryDocumentSnapshot | null,
+    hasMoreFolders: true,
+    hasMoreFiles: true,
+  });
+  const [shouldShowLoadMore, setShouldShowLoadMore] = useState(true);
 
   // --- Selection State ---
   const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
@@ -306,16 +309,18 @@ export function FileBrowser() {
     const isInitialLoad = !loadMore;
     if (isInitialLoad) {
         setItems([]);
-        setLastFolder(null);
-        setLastFile(null);
-        setHasMoreFolders(true);
-        setHasMoreFiles(true);
+        paginationRef.current = {
+            lastFolder: null,
+            lastFile: null,
+            hasMoreFolders: true,
+            hasMoreFiles: true,
+        };
     }
     
     const queriesToRun = [];
 
     // Folder Query
-    if (isInitialLoad || hasMoreFolders) {
+    if (isInitialLoad || paginationRef.current.hasMoreFolders) {
         const folderCollection = collection(firestore, `users/${user.uid}/folders`);
         const folderConstraints: QueryConstraint[] = [
             where('parentId', '==', currentFolder.id),
@@ -323,8 +328,8 @@ export function FileBrowser() {
             orderBy('name', 'asc'),
             limit(10),
         ];
-        if (loadMore && lastFolder) {
-            folderConstraints.push(startAfter(lastFolder));
+        if (loadMore && paginationRef.current.lastFolder) {
+            folderConstraints.push(startAfter(paginationRef.current.lastFolder));
         }
         const folderQuery = query(folderCollection, ...folderConstraints);
         queriesToRun.push(getDocs(folderQuery));
@@ -333,7 +338,7 @@ export function FileBrowser() {
     }
 
     // File Query
-    if (isInitialLoad || hasMoreFiles) {
+    if (isInitialLoad || paginationRef.current.hasMoreFiles) {
         const fileCollection = collection(firestore, `users/${user.uid}/files`);
         const fileConstraints: QueryConstraint[] = [
             where('folderId', '==', currentFolder.id),
@@ -341,8 +346,8 @@ export function FileBrowser() {
             orderBy('name', 'asc'),
             limit(10),
         ];
-        if (loadMore && lastFile) {
-            fileConstraints.push(startAfter(lastFile));
+        if (loadMore && paginationRef.current.lastFile) {
+            fileConstraints.push(startAfter(paginationRef.current.lastFile));
         }
         const fileQuery = query(fileCollection, ...fileConstraints);
         queriesToRun.push(getDocs(fileQuery));
@@ -367,10 +372,10 @@ export function FileBrowser() {
                     db_item: { id: doc.id, ...data },
                 });
             });
-            setLastFolder(foldersSnapshot.docs[foldersSnapshot.docs.length - 1]);
-            setHasMoreFolders(foldersSnapshot.docs.length === 10);
+            paginationRef.current.lastFolder = foldersSnapshot.docs[foldersSnapshot.docs.length - 1];
+            paginationRef.current.hasMoreFolders = foldersSnapshot.docs.length === 10;
         } else if(foldersSnapshot) {
-            setHasMoreFolders(false);
+            paginationRef.current.hasMoreFolders = false;
         }
 
         const newFiles: FSItem[] = [];
@@ -387,14 +392,15 @@ export function FileBrowser() {
                     db_item: { id: doc.id, ...data },
                 });
             });
-            setLastFile(filesSnapshot.docs[filesSnapshot.docs.length - 1]);
-            setHasMoreFiles(filesSnapshot.docs.length === 10);
+            paginationRef.current.lastFile = filesSnapshot.docs[filesSnapshot.docs.length - 1];
+            paginationRef.current.hasMoreFiles = filesSnapshot.docs.length === 10;
         } else if (filesSnapshot) {
-            setHasMoreFiles(false);
+            paginationRef.current.hasMoreFiles = false;
         }
         
         const combined = [...newFolders, ...newFiles];
         setItems(prevItems => isInitialLoad ? combined : [...prevItems, ...combined]);
+        setShouldShowLoadMore(paginationRef.current.hasMoreFolders || paginationRef.current.hasMoreFiles);
 
     } catch (error) {
         console.error("Error loading items:", error);
@@ -406,7 +412,7 @@ export function FileBrowser() {
     } finally {
         setIsLoading(false);
     }
-  }, [user, firestore, currentFolder.id, hasMoreFolders, hasMoreFiles, lastFolder, lastFile, toast]);
+  }, [user, firestore, currentFolder.id, toast]);
 
   useEffect(() => {
     if (user && firestore) {
@@ -1219,8 +1225,6 @@ export function FileBrowser() {
       isOverRoot: monitor.isOver(),
     }),
   }), [currentFolder.id, handleMoveItems]);
-
-  const shouldShowLoadMore = hasMoreFolders || hasMoreFiles;
 
   const itemsForDeleteDialog = useMemo(() => {
     if (!dialogState.delete || !dialogState.activeItem) return [];
