@@ -54,8 +54,10 @@ import {
   useUser,
   useFirestore,
   updateDocumentNonBlocking,
+  useDoc,
+  useMemoFirebase,
 } from '@/firebase';
-import type { FSItem, FSItemType, DbFile, DbFolder, DbFileVersion } from '@/lib/types';
+import type { FSItem, FSItemType, DbFile, DbFolder, DbFileVersion, DbUser } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import {
@@ -214,7 +216,7 @@ const ItemThumbnail = ({ item }: { item: FSItem }) => {
 // --- Main Component ---
 
 export function FileBrowser() {
-  const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [view, setView] = useState<'grid' | 'list'>();
   const [searchQuery, setSearchQuery] = useState('');
   const [path, setPath] = useState<{ id: string | null; name: string }[]>([
     { id: null, name: 'My Files' },
@@ -256,6 +258,28 @@ export function FileBrowser() {
   const { user } = useUser();
   const firestore = useFirestore();
   const { toast } = useToast();
+
+  const userDocRef = useMemoFirebase(() => {
+    if (!user) return null;
+    return doc(firestore, 'users', user.uid);
+  }, [user, firestore]);
+  const { data: userData } = useDoc<DbUser>(userDocRef);
+
+  useEffect(() => {
+    if (userData && !view) {
+      setView(userData.defaultView || 'grid');
+    }
+  }, [userData, view]);
+
+  const handleSetView = (newView: 'grid' | 'list') => {
+    setView(newView);
+    if (user && firestore && (!userData || userData.defaultView !== newView)) {
+        const userRef = doc(firestore, 'users', user.uid);
+        updateDocumentNonBlocking(userRef, {
+            defaultView: newView,
+        });
+    }
+  };
 
   const currentFolder = path[path.length - 1];
 
@@ -1163,8 +1187,9 @@ export function FileBrowser() {
   }
   
   const renderSkeleton = (count: number) => {
+    const currentView = view || 'grid';
     return Array.from({ length: count }).map((_, i) => (
-      view === 'grid' ?
+      currentView === 'grid' ?
       <Card key={i}>
         <CardHeader className="p-0 items-center justify-center aspect-square">
           <Skeleton className="w-16 h-16" />
@@ -1324,7 +1349,7 @@ export function FileBrowser() {
               variant={view === 'list' ? 'secondary' : 'ghost'}
               size="icon"
               className="h-8 w-8"
-              onClick={() => setView('list')}
+              onClick={() => handleSetView('list')}
             >
               <List className="h-4 w-4" />
             </Button>
@@ -1332,7 +1357,7 @@ export function FileBrowser() {
               variant={view === 'grid' ? 'secondary' : 'ghost'}
               size="icon"
               className="h-8 w-8"
-              onClick={() => setView('grid')}
+              onClick={() => handleSetView('grid')}
             >
               <LayoutGrid className="h-4 w-4" />
             </Button>
@@ -1369,26 +1394,28 @@ export function FileBrowser() {
       </div>
 
       <div ref={dropRoot} className={cn("flex-1 overflow-auto -mx-4 sm:-mx-6 px-4 sm:px-6 rounded-lg", isOverRoot && 'bg-accent/10')}>
-        {isLoading && items.length === 0 && (view === 'grid' ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-4">
-            {renderSkeleton(8)}
-          </div>
-        ) : (
-           <Table>
-            <TableHeader>
-               <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead className="hidden md:table-cell">Owner</TableHead>
-                <TableHead className="hidden sm:table-cell">Last Modified</TableHead>
-                <TableHead className="hidden md:table-cell">File Size</TableHead>
-                <TableHead><span className="sr-only">Actions</span></TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>{renderSkeleton(5)}</TableBody>
-           </Table>
-        ))}
+        {(!view || (isLoading && items.length === 0)) && (
+          view === 'grid' || !view ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-4">
+              {renderSkeleton(8)}
+            </div>
+          ) : (
+             <Table>
+              <TableHeader>
+                 <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead className="hidden md:table-cell">Owner</TableHead>
+                  <TableHead className="hidden sm:table-cell">Last Modified</TableHead>
+                  <TableHead className="hidden md:table-cell">File Size</TableHead>
+                  <TableHead><span className="sr-only">Actions</span></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>{renderSkeleton(5)}</TableBody>
+             </Table>
+          )
+        )}
 
-        {!isLoading || items.length > 0 ? (
+        {view && (!isLoading || items.length > 0) ? (
           view === 'grid' ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-4">
               {filteredFiles.map((item, index) => (

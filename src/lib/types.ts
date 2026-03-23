@@ -15,6 +15,15 @@ export interface FSItem {
 }
 
 // These represent the data structure in Firestore, based on backend.json
+export interface DbUser {
+  id?: string;
+  username: string;
+  storageUsedMb: number;
+  createdAt: Timestamp | FieldValue;
+  updatedAt: Timestamp | FieldValue;
+  defaultView?: 'grid' | 'list';
+}
+
 export interface DbFolder {
   id?: string;
   name: string;

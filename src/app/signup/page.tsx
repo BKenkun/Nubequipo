@@ -53,6 +53,7 @@ export default function SignupPage() {
             storageUsedMb: 0,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
+            defaultView: 'grid',
         };
         setDocumentNonBlocking(userRef, userData, { merge: false });
       })

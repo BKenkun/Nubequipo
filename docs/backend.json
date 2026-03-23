@@ -23,6 +23,14 @@
           "type": "string",
           "description": "Timestamp indicating the last time the user profile was updated.",
           "format": "date-time"
+        },
+        "defaultView": {
+          "type": "string",
+          "description": "The user's preferred default view for the file browser: 'grid' or 'list'.",
+          "enum": [
+            "grid",
+            "list"
+          ]
         }
       },
       "required": [
