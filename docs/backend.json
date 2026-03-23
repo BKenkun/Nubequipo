@@ -83,7 +83,7 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "title": "File",
       "type": "object",
-      "description": "Represents a logical file entry in the NubeEquipo system.",
+      "description": "Represents a logical file entry in the NubeEquipo system, pointing to a specific version in storage.",
       "properties": {
         "name": {
           "type": "string",
@@ -112,15 +112,15 @@
         },
         "sizeBytes": {
           "type": "number",
-          "description": "The size of the file in bytes."
+          "description": "The size of the current version of the file in bytes."
         },
         "mimeType": {
           "type": "string",
-          "description": "The MIME type of the file (e.g., 'application/pdf', 'image/jpeg')."
+          "description": "The MIME type of the current version of the file."
         },
         "storagePath": {
           "type": "string",
-          "description": "The path to the file in Firebase Storage."
+          "description": "The Cloud Storage path of the current version of the file."
         },
         "trashedAt": {
           "type": [
@@ -136,6 +136,54 @@
         "ownerId",
         "createdAt",
         "updatedAt",
+        "sizeBytes",
+        "mimeType",
+        "storagePath"
+      ]
+    },
+    "FileVersion": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "FileVersion",
+      "type": "object",
+      "description": "Represents a specific, historical version of a file, pointing to an immutable object in Cloud Storage.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the file at the time this version was created."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Reference to the User who owned the file."
+        },
+        "folderId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reference to the Folder where this version was located."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp indicating when this specific version was created.",
+          "format": "date-time"
+        },
+        "sizeBytes": {
+          "type": "number",
+          "description": "The size of this version of the file in bytes."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "The MIME type of this version of the file."
+        },
+        "storagePath": {
+          "type": "string",
+          "description": "The immutable path to this version of the file in Firebase Storage."
+        }
+      },
+      "required": [
+        "name",
+        "ownerId",
+        "createdAt",
         "sizeBytes",
         "mimeType",
         "storagePath"
@@ -254,6 +302,30 @@
             {
               "name": "fileId",
               "description": "The unique identifier for the specific file."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/files/{fileId}/history/{historyId}",
+        "definition": {
+          "entityName": "FileVersion",
+          "schema": {
+            "$ref": "#/backend/entities/FileVersion"
+          },
+          "description": "Stores the version history for a specific file. Each document represents a past state of the file, creating an immutable log of changes. This is a subcollection of the `files` collection.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user who owns the parent file."
+            },
+            {
+              "name": "fileId",
+              "description": "The unique identifier for the parent file."
+            },
+            {
+              "name": "historyId",
+              "description": "The unique identifier for the specific file version."
             }
           ]
         }

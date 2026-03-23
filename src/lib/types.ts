@@ -37,3 +37,14 @@ export interface DbFile {
   storagePath: string;
   trashedAt?: Timestamp | FieldValue | null;
 }
+
+export interface DbFileVersion {
+  id?: string;
+  name: string;
+  ownerId: string;
+  folderId: string | null;
+  createdAt: Timestamp | FieldValue;
+  sizeBytes: number;
+  mimeType: string;
+  storagePath: string;
+}

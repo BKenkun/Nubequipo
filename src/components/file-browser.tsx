@@ -42,6 +42,7 @@ import {
   Timestamp,
   writeBatch,
   addDoc,
+  updateDoc,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytesResumable, getDownloadURL, deleteObject, type UploadTask } from 'firebase/storage';
 
@@ -54,7 +55,7 @@ import {
   useFirestore,
   updateDocumentNonBlocking,
 } from '@/firebase';
-import type { FSItem, FSItemType, DbFile, DbFolder } from '@/lib/types';
+import type { FSItem, FSItemType, DbFile, DbFolder, DbFileVersion } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import {
@@ -96,6 +97,7 @@ import { RenameDialog } from './dialogs/rename-dialog';
 import { DeleteDialog } from './dialogs/delete-dialog';
 import { PreviewDialog } from './dialogs/preview-dialog';
 import { BulkUploadDialog } from './dialogs/bulk-upload-dialog';
+import { FileConflictDialog } from './dialogs/file-conflict-dialog';
 import { UploadProgressToast, type UploadItem } from './upload-progress';
 
 
@@ -218,15 +220,32 @@ export function FileBrowser() {
     { id: null, name: 'My Files' },
   ]);
 
-  const [dialogState, setDialogState] = useState({
+  type DialogState = {
+    newFolder: boolean;
+    share: boolean;
+    rename: boolean;
+    delete: boolean;
+    preview: boolean;
+    bulkUpload: boolean;
+    fileConflict: {
+        open: boolean;
+        fileName: string;
+        onConfirm?: (resolution: 'replace' | 'keep-both') => void;
+    };
+    activeItem: FSItem | null;
+  };
+
+  const [dialogState, setDialogState] = useState<DialogState>({
     newFolder: false,
     share: false,
     rename: false,
     delete: false,
     preview: false,
     bulkUpload: false,
-    activeItem: null as FSItem | null,
+    fileConflict: { open: false, fileName: '' },
+    activeItem: null,
   });
+
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; item: FSItem } | null>(null);
 
@@ -425,11 +444,11 @@ export function FileBrowser() {
 
   // --- Dialog Management ---
 
-  const openDialog = (
+  const openSimpleDialog = (
     dialog: 'newFolder' | 'share' | 'rename' | 'delete' | 'preview' | 'bulkUpload',
     item: FSItem | null = null
   ) => {
-    setDialogState({ ...dialogState, [dialog]: true, activeItem: item });
+    setDialogState(prev => ({ ...prev, [dialog]: true, activeItem: item }));
   };
 
   const closeDialogs = () => {
@@ -440,6 +459,7 @@ export function FileBrowser() {
       delete: false,
       preview: false,
       bulkUpload: false,
+      fileConflict: { open: false, fileName: '' },
       activeItem: null,
     });
   };
@@ -459,7 +479,7 @@ export function FileBrowser() {
     if (item.type === 'folder') {
       handleNavigate(item);
     } else {
-      openDialog('preview', item);
+      openSimpleDialog('preview', item);
     }
   };
   
@@ -784,82 +804,163 @@ export function FileBrowser() {
       }
   };
   
-  const startUploads = useCallback((filesToUpload: File[], targetFolderId: string | null) => {
+  const startUploads = useCallback(async (filesToUpload: File[], targetFolderId: string | null) => {
     if (!user || !storage || !firestore) return;
 
-    const newUploadItems: UploadItem[] = Array.from(filesToUpload).map(file => ({
-      id: `${file.name}-${Date.now()}`,
-      file,
-      status: 'pending',
-      progress: 0,
-    }));
+    for (const file of filesToUpload) {
+        const fileCheckQuery = query(
+            collection(firestore, `users/${user.uid}/files`),
+            where('folderId', '==', targetFolderId),
+            where('name', '==', file.name),
+            where('trashedAt', '==', null),
+            limit(1)
+        );
 
-    setUploads(prev => [...prev, ...newUploadItems]);
+        const existingFiles = await getDocs(fileCheckQuery);
+        let resolution: 'replace' | 'keep-both' | 'new' = 'new';
+        let existingFileDoc: QueryDocumentSnapshot | undefined;
 
-    newUploadItems.forEach(uploadItem => {
-      const uniqueFileName = `${new Date().getTime()}-${uploadItem.file.name}`;
-      const fileRefPath = `users/${user.uid}/files/${uniqueFileName}`;
-      const sRef = storageRef(storage, fileRefPath);
-      
-      const task = uploadBytesResumable(sRef, uploadItem.file);
-
-      setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, task, status: 'uploading' } : u));
-      
-      task.on('state_changed',
-        (snapshot) => {
-          const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-          setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, progress: progress } : u));
-        },
-        (error) => {
-          console.error("Upload failed:", error);
-          setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'error', error: error.message } : u));
-        },
-        async () => {
-          setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'processing', progress: 100 } : u));
-          
-          try {
-            const metadata = (await task).metadata;
-            const fileDocData: Omit<DbFile, 'id' | 'createdAt' | 'updatedAt'> = {
-              name: uploadItem.file.name,
-              ownerId: user.uid,
-              folderId: targetFolderId,
-              sizeBytes: metadata.size,
-              mimeType: metadata.contentType || 'application/octet-stream',
-              storagePath: sRef.fullPath,
-              trashedAt: null,
-            };
-
-            const filesColRef = collection(firestore, `users/${user.uid}/files`);
-            const docRef = await addDoc(filesColRef, { ...fileDocData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
-            
-            const now = new Timestamp(Date.now() / 1000, 0);
-            const newFileItem: FSItem = {
-              id: docRef.id,
-              name: fileDocData.name,
-              type: getFileTypeFromMime(fileDocData.mimeType),
-              size: formatBytes(fileDocData.sizeBytes),
-              modified: 'Just now',
-              owner: 'You',
-              db_item: { id: docRef.id, ...fileDocData, createdAt: now, updatedAt: now } as DbFile,
-            };
-            
-            // Only add to view if it belongs in the current folder
-            if (targetFolderId === currentFolder.id) {
-                setItems((prevItems) => [...prevItems, newFileItem].sort((a, b) => a.name.localeCompare(b.name)));
-            }
-
-            const userDocRef = doc(firestore, 'users', user.uid);
-            const sizeInMb = metadata.size / (1024 * 1024);
-            updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(sizeInMb) });
-            
-            setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'completed' } : u));
-          } catch(e) {
-             console.error("Error creating Firestore entry:", e);
-             setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'error', error: 'Failed to save file.' } : u));
-          }
+        if (!existingFiles.empty) {
+            existingFileDoc = existingFiles.docs[0];
+            resolution = await new Promise((resolve) => {
+                setDialogState(prev => ({
+                    ...prev,
+                    fileConflict: {
+                        open: true,
+                        fileName: file.name,
+                        onConfirm: (res) => resolve(res),
+                    },
+                }));
+            });
+            closeDialogs();
         }
-      );
-    });
+
+        let fileName = file.name;
+        if (resolution === 'keep-both') {
+            let i = 1;
+            const nameParts = fileName.split('.');
+            const ext = nameParts.pop();
+            const baseName = nameParts.join('.');
+            let newName: string;
+            
+            // This loop is not perfectly race-condition-safe but good enough for most cases
+            while (true) {
+                newName = `${baseName} (${i}).${ext}`;
+                const newNameCheckQuery = query(
+                    collection(firestore, `users/${user.uid}/files`),
+                    where('folderId', '==', targetFolderId),
+                    where('name', '==', newName),
+                    where('trashedAt', '==', null),
+                    limit(1)
+                );
+                const conflict = await getDocs(newNameCheckQuery);
+                if (conflict.empty) {
+                    fileName = newName;
+                    break;
+                }
+                i++;
+            }
+        }
+        
+        // At this point, we have resolution and final fileName
+        const uploadItem: UploadItem = {
+          id: `${fileName}-${Date.now()}`,
+          file: new File([file], fileName, { type: file.type }), // Use final filename
+          status: 'pending',
+          progress: 0,
+        };
+
+        setUploads(prev => [...prev, uploadItem]);
+
+        const uniqueStorageFileName = `${new Date().getTime()}-${fileName}`;
+        const fileRefPath = `users/${user.uid}/files/${uniqueStorageFileName}`;
+        const sRef = storageRef(storage, fileRefPath);
+        const task = uploadBytesResumable(sRef, file);
+
+        setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, task, status: 'uploading' } : u));
+      
+        task.on('state_changed',
+            (snapshot) => {
+                const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
+                setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, progress } : u));
+            },
+            (error) => {
+                console.error("Upload failed:", error);
+                setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'error', error: error.message } : u));
+            },
+            async () => {
+                setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'processing', progress: 100 } : u));
+                try {
+                    const metadata = (await task).metadata;
+                    const fileDocData = {
+                        name: fileName,
+                        ownerId: user.uid,
+                        folderId: targetFolderId,
+                        sizeBytes: metadata.size,
+                        mimeType: metadata.contentType || 'application/octet-stream',
+                        storagePath: sRef.fullPath,
+                        trashedAt: null,
+                        updatedAt: serverTimestamp(),
+                    };
+
+                    if (resolution === 'replace' && existingFileDoc) {
+                        // Create a history entry from the old version
+                        const oldFileData = existingFileDoc.data() as DbFile;
+                        const historyData: Omit<DbFileVersion, 'id'> = {
+                            name: oldFileData.name,
+                            ownerId: oldFileData.ownerId,
+                            folderId: oldFileData.folderId,
+                            sizeBytes: oldFileData.sizeBytes,
+                            mimeType: oldFileData.mimeType,
+                            storagePath: oldFileData.storagePath,
+                            createdAt: oldFileData.updatedAt, // The time it was last updated becomes its creation time in history
+                        };
+                        const historyColRef = collection(firestore, existingFileDoc.ref.path, 'history');
+                        await addDoc(historyColRef, historyData);
+
+                        // Update the existing document
+                        await updateDoc(existingFileDoc.ref, fileDocData);
+                        const updatedItem: FSItem = {
+                            id: existingFileDoc.id,
+                            name: fileName,
+                            type: getFileTypeFromMime(fileDocData.mimeType),
+                            size: formatBytes(fileDocData.sizeBytes),
+                            modified: 'Just now',
+                            owner: 'You',
+                            db_item: { ...oldFileData, ...fileDocData },
+                        };
+                        setItems(prev => prev.map(i => i.id === existingFileDoc!.id ? updatedItem : i));
+                        
+                    } else { // 'new' or 'keep-both'
+                        const docRef = await addDoc(collection(firestore, `users/${user.uid}/files`), {
+                           ...fileDocData,
+                           createdAt: serverTimestamp(),
+                        });
+                        const now = new Timestamp(Date.now() / 1000, 0);
+                        const newFileItem: FSItem = {
+                            id: docRef.id,
+                            name: fileName,
+                            type: getFileTypeFromMime(fileDocData.mimeType),
+                            size: formatBytes(fileDocData.sizeBytes),
+                            modified: 'Just now',
+                            owner: 'You',
+                            db_item: { ...fileDocData, id: docRef.id, createdAt: now, updatedAt: now } as DbFile,
+                        };
+                        if (targetFolderId === currentFolder.id) {
+                            setItems((prevItems) => [...prevItems, newFileItem].sort((a, b) => a.name.localeCompare(b.name)));
+                        }
+                    }
+                    
+                    const userDocRef = doc(firestore, 'users', user.uid);
+                    updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(metadata.size / (1024 * 1024)) });
+                    setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'completed' } : u));
+                } catch(e) {
+                   console.error("Error creating Firestore entry:", e);
+                   setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'error', error: 'Failed to save file.' } : u));
+                }
+            }
+        );
+    }
   }, [user, storage, firestore, currentFolder.id]);
 
   const handleFilesUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1030,11 +1131,11 @@ export function FileBrowser() {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-          <DropdownMenuItem onClick={() => openDialog('preview', item)} disabled={isMultiSelect}>
+          <DropdownMenuItem onClick={() => openSimpleDialog('preview', item)} disabled={isMultiSelect}>
             <Info className="mr-2 h-4 w-4" />
             <span>Información y vista previa</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => openDialog('share', item)} disabled={isMultiSelect}>
+          <DropdownMenuItem onClick={() => openSimpleDialog('share', item)} disabled={isMultiSelect}>
             <Share2 className="mr-2 h-4 w-4" />
             <span>Compartir</span>
           </DropdownMenuItem>
@@ -1047,12 +1148,12 @@ export function FileBrowser() {
             <Copy className="mr-2 h-4 w-4" />
             <span>Hacer una copia</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => openDialog('rename', item)} disabled={isMultiSelect}>
+          <DropdownMenuItem onClick={() => openSimpleDialog('rename', item)} disabled={isMultiSelect}>
             <Edit className="mr-2 h-4 w-4" />
             <span>Cambiar nombre</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem className="text-destructive" onClick={() => openDialog('delete', item)}>
+          <DropdownMenuItem className="text-destructive" onClick={() => openSimpleDialog('delete', item)}>
             <Trash2 className="mr-2 h-4 w-4" />
             {isMultiSelect ? `Mover ${selectedItems.size} elementos a la papelera` : 'Mover a la papelera'}
           </DropdownMenuItem>
@@ -1133,11 +1234,11 @@ export function FileBrowser() {
             onContextMenu={(e) => e.preventDefault()}
             onClick={(e) => e.stopPropagation()}
         >
-            <div onClick={(e) => handleItemClick(e, () => openDialog('preview', item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
+            <div onClick={(e) => handleItemClick(e, () => openSimpleDialog('preview', item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
                 <Info className="mr-2 h-4 w-4" />
                 <span>Información y vista previa</span>
             </div>
-            <div onClick={(e) => handleItemClick(e, () => openDialog('share', item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
+            <div onClick={(e) => handleItemClick(e, () => openSimpleDialog('share', item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
                 <Share2 className="mr-2 h-4 w-4" />
                 <span>Compartir</span>
             </div>
@@ -1150,12 +1251,12 @@ export function FileBrowser() {
                 <Copy className="mr-2 h-4 w-4" />
                 <span>Hacer una copia</span>
             </div>
-            <div onClick={(e) => handleItemClick(e, () => openDialog('rename', item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
+            <div onClick={(e) => handleItemClick(e, () => openSimpleDialog('rename', item), isMultiSelect)} className={cn(menuItemClass, isMultiSelect && disabledMenuItemClass)}>
                 <Edit className="mr-2 h-4 w-4" />
                 <span>Cambiar nombre</span>
             </div>
             <div className={separatorClass} />
-            <div onClick={(e) => handleItemClick(e, () => openDialog('delete', item), false)} className={cn(menuItemClass, "text-destructive hover:text-destructive hover:bg-destructive/10")}>
+            <div onClick={(e) => handleItemClick(e, () => openSimpleDialog('delete', item), false)} className={cn(menuItemClass, "text-destructive hover:text-destructive hover:bg-destructive/10")}>
                 <Trash2 className="mr-2 h-4 w-4" />
                 <span>{isMultiSelect ? `Mover ${selectedItems.size} elementos a la papelera` : 'Mover a la papelera'}</span>
             </div>
@@ -1244,7 +1345,7 @@ export function FileBrowser() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => openDialog('newFolder')}>
+              <DropdownMenuItem onClick={() => openSimpleDialog('newFolder')}>
                 <FolderPlus className="mr-2 h-4 w-4" />
                 <span>New Folder</span>
               </DropdownMenuItem>
@@ -1258,7 +1359,7 @@ export function FileBrowser() {
                 <span>Folder Upload</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => openDialog('bulkUpload')}>
+              <DropdownMenuItem onClick={() => openSimpleDialog('bulkUpload')}>
                 <Terminal className="mr-2 h-4 w-4" />
                 <span>Bulk Upload</span>
               </DropdownMenuItem>
@@ -1402,6 +1503,20 @@ export function FileBrowser() {
       <BulkUploadDialog
         open={dialogState.bulkUpload}
         onOpenChange={closeDialogs}
+      />
+      <FileConflictDialog
+        open={dialogState.fileConflict.open}
+        fileName={dialogState.fileConflict.fileName}
+        onOpenChange={(open) => {
+            if (!open) {
+                // Handle case where user closes dialog without making a choice (defaults to cancel)
+                dialogState.fileConflict.onConfirm?.('keep-both'); // Or some default
+                closeDialogs();
+            }
+        }}
+        onConfirm={(resolution) => {
+            dialogState.fileConflict.onConfirm?.(resolution);
+        }}
       />
     </div>
   );

@@ -121,9 +121,21 @@ service cloud.firestore {
                     && request.resource.data.ownerId == userId;
       allow update: if isExistingOwner(userId)
                     && isImmutable('ownerId')
-                    && isImmutable('createdAt')
-                    && isImmutable('storagePath');
+                    && isImmutable('createdAt');
       allow delete: if isExistingOwner(userId);
+
+      /**
+       * @description Rules for file version history.
+       * @path /users/{userId}/files/{fileId}/history/{historyId}
+       * @allow (create) The file owner can create new version history records.
+       * @deny (update, delete) History is immutable to preserve the log.
+       * @principle Preserves an immutable log of file changes.
+       */
+       match /history/{historyId} {
+          allow get, list: if isOwner(userId);
+          allow create: if isOwner(userId);
+          allow update, delete: if false; // History is append-only
+       }
     }
 
     /**
