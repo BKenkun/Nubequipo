@@ -30,6 +30,8 @@ export interface UploadItem {
   progress: number;
   task?: UploadTask;
   error?: string;
+  targetFolderId: string | null;
+  existingFileDocId?: string;
 }
 
 interface UploadProgressToastProps {

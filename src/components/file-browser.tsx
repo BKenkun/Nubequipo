@@ -43,6 +43,7 @@ import {
   writeBatch,
   addDoc,
   updateDoc,
+  getDoc,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytesResumable, getDownloadURL, deleteObject, type UploadTask } from 'firebase/storage';
 
@@ -92,7 +93,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Skeleton } from '@/components/ui/skeleton';
+import { Skeleton } from './ui/skeleton';
 import { NewFolderDialog } from './dialogs/new-folder-dialog';
 import { ShareDialog } from './dialogs/share-dialog';
 import { RenameDialog } from './dialogs/rename-dialog';
@@ -482,16 +483,16 @@ export function FileBrowser() {
   };
 
   const closeDialogs = useCallback(() => {
-    setDialogState({
-      newFolder: false,
-      share: false,
-      rename: false,
-      delete: false,
-      preview: false,
-      bulkUpload: false,
-      fileConflict: { open: false, fileName: '' },
-      activeItem: null,
-    });
+    setDialogState(prev => ({
+        ...prev,
+        newFolder: false,
+        share: false,
+        rename: false,
+        delete: false,
+        preview: false,
+        bulkUpload: false,
+        fileConflict: { open: false, fileName: '', onConfirm: prev.fileConflict.onConfirm },
+    }));
   }, []);
 
   // --- Navigation ---
@@ -833,9 +834,134 @@ export function FileBrowser() {
           });
       }
   };
+
+  const executeUpload = useCallback(async (upload: UploadItem) => {
+    if (!user || !storage || !firestore) return;
+
+    try {
+      const { file, targetFolderId, existingFileDocId } = upload;
+
+      const uniqueStorageFileName = `${new Date().getTime()}-${file.name}`;
+      const fileRefPath = `users/${user.uid}/files/${uniqueStorageFileName}`;
+      const sRef = storageRef(storage, fileRefPath);
+      const task = uploadBytesResumable(sRef, file);
+      
+      setUploads(prev => prev.map(u => u.id === upload.id ? { ...u, task } : u));
+
+      task.on('state_changed',
+        (snapshot) => {
+          const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
+          setUploads(prev => prev.map(u => u.id === upload.id ? { ...u, progress } : u));
+        },
+        (error) => {
+          console.error("Upload failed:", error);
+          if (error.code !== 'storage/canceled') {
+            setUploads(prev => prev.map(u => u.id === upload.id ? { ...u, status: 'error', error: error.message } : u));
+          }
+        },
+        async () => {
+          setUploads(prev => prev.map(u => u.id === upload.id ? { ...u, status: 'processing', progress: 100 } : u));
+          try {
+            const metadata = (await task).metadata;
+            const fileDocData = {
+              name: file.name,
+              ownerId: user.uid,
+              folderId: targetFolderId,
+              sizeBytes: metadata.size,
+              mimeType: metadata.contentType || 'application/octet-stream',
+              storagePath: sRef.fullPath,
+              trashedAt: null,
+              updatedAt: serverTimestamp(),
+            };
+
+            if (existingFileDocId) {
+                const existingFileDocRef = doc(firestore, `users/${user.uid}/files`, existingFileDocId);
+                const oldFileData = (await getDoc(existingFileDocRef)).data() as DbFile;
+
+                if (oldFileData) {
+                    const historyData: Omit<DbFileVersion, 'id'> = {
+                        name: oldFileData.name,
+                        ownerId: oldFileData.ownerId,
+                        folderId: oldFileData.folderId,
+                        sizeBytes: oldFileData.sizeBytes,
+                        mimeType: oldFileData.mimeType,
+                        storagePath: oldFileData.storagePath,
+                        createdAt: oldFileData.updatedAt,
+                    };
+                    const historyColRef = collection(firestore, existingFileDocRef.path, 'history');
+                    await addDoc(historyColRef, historyData);
+                }
+
+                await updateDoc(existingFileDocRef, fileDocData);
+                
+                if (targetFolderId === currentFolder.id) {
+                    const updatedItem: FSItem = {
+                        id: existingFileDocId,
+                        name: file.name,
+                        type: getFileTypeFromMime(fileDocData.mimeType),
+                        size: formatBytes(fileDocData.sizeBytes),
+                        modified: 'Just now',
+                        owner: 'You',
+                        db_item: { ...(oldFileData || {}), ...fileDocData } as DbFile,
+                    };
+                    setItems(prev => prev.map(i => i.id === existingFileDocId ? updatedItem : i));
+                }
+            } else { 
+                const docRef = await addDoc(collection(firestore, `users/${user.uid}/files`), {
+                   ...fileDocData,
+                   createdAt: serverTimestamp(),
+                });
+                if (targetFolderId === currentFolder.id) {
+                    const now = new Timestamp(Date.now() / 1000, 0);
+                    const newFileItem: FSItem = {
+                        id: docRef.id,
+                        name: file.name,
+                        type: getFileTypeFromMime(fileDocData.mimeType),
+                        size: formatBytes(fileDocData.sizeBytes),
+                        modified: 'Just now',
+                        owner: 'You',
+                        db_item: { ...fileDocData, id: docRef.id, createdAt: now, updatedAt: now } as DbFile,
+                    };
+                    setItems((prevItems) => [...prevItems, newFileItem].sort((a, b) => a.name.localeCompare(b.name)));
+                }
+            }
+            
+            const userDocRef = doc(firestore, 'users', user.uid);
+            updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(metadata.size / (1024 * 1024)) });
+            setUploads(prev => prev.map(u => u.id === upload.id ? { ...u, status: 'completed' } : u));
+          } catch(e) {
+             console.error("Error creating Firestore entry:", e);
+             setUploads(prev => prev.map(u => u.id === upload.id ? { ...u, status: 'error', error: 'Failed to save file.' } : u));
+          }
+        }
+      );
+    } catch (error) {
+        console.error(`An error occurred while uploading ${upload.file.name}.`, error);
+        setUploads(prev => prev.map(u => u.id === upload.id ? { ...u, status: 'error', error: (error as Error).message || 'Upload failed.' } : u));
+    }
+  }, [user, storage, firestore, currentFolder.id, setItems, setUploads]);
+
+  useEffect(() => {
+    const CONCURRENCY_LIMIT = 4;
+
+    const currentlyUploading = uploads.filter(u => u.status === 'uploading').length;
+    const pendingUploads = uploads.filter(u => u.status === 'pending');
+
+    if (currentlyUploading < CONCURRENCY_LIMIT && pendingUploads.length > 0) {
+      const availableSlots = CONCURRENCY_LIMIT - currentlyUploading;
+      const uploadsToStart = pendingUploads.slice(0, availableSlots);
+
+      for (const upload of uploadsToStart) {
+        setUploads(prev => prev.map(u => u.id === upload.id ? { ...u, status: 'uploading' } : u));
+        executeUpload(upload);
+      }
+    }
+  }, [uploads, executeUpload]);
   
   const startUploads = useCallback(async (filesToUpload: File[], targetFolderId: string | null) => {
     if (!user || !storage || !firestore) return;
+
+    const uploadsToQueue: UploadItem[] = [];
 
     for (const file of filesToUpload) {
         try {
@@ -850,6 +976,8 @@ export function FileBrowser() {
             const existingFiles = await getDocs(fileCheckQuery);
             let resolution: 'replace' | 'keep-both' | 'new' = 'new';
             let existingFileDoc: QueryDocumentSnapshot | undefined;
+            let finalFileName = file.name;
+            let finalFile = file;
 
             if (!existingFiles.empty) {
                 existingFileDoc = existingFiles.docs[0];
@@ -865,17 +993,17 @@ export function FileBrowser() {
                 });
                 closeDialogs();
             }
-
-            let fileName = file.name;
+            
             if (resolution === 'keep-both') {
                 let i = 1;
-                const nameParts = fileName.split('.');
-                const ext = nameParts.pop() || '';
-                const baseName = nameParts.join('.');
+                const lastDotIndex = file.name.lastIndexOf('.');
+                const baseName = lastDotIndex !== -1 ? file.name.substring(0, lastDotIndex) : file.name;
+                const ext = lastDotIndex !== -1 ? file.name.substring(lastDotIndex) : '';
+
                 let newName: string;
                 
                 while (true) {
-                    newName = `${baseName} (${i}).${ext}`;
+                    newName = `${baseName} (${i})${ext}`;
                     const newNameCheckQuery = query(
                         collection(firestore, `users/${user.uid}/files`),
                         where('folderId', '==', targetFolderId),
@@ -885,120 +1013,39 @@ export function FileBrowser() {
                     );
                     const conflict = await getDocs(newNameCheckQuery);
                     if (conflict.empty) {
-                        fileName = newName;
+                        finalFileName = newName;
                         break;
                     }
                     i++;
                 }
+                finalFile = new File([file], finalFileName, { type: file.type });
             }
-            
+
             const uploadItem: UploadItem = {
-              id: `${fileName}-${Date.now()}`,
-              file: new File([file], fileName, { type: file.type }),
+              id: `${finalFileName}-${Date.now()}`,
+              file: finalFile,
               status: 'pending',
               progress: 0,
+              targetFolderId: targetFolderId,
+              existingFileDocId: resolution === 'replace' ? existingFileDoc!.id : undefined,
             };
 
-            setUploads(prev => [...prev, uploadItem]);
-            
-            await new Promise<void>((resolve, reject) => {
-                const uniqueStorageFileName = `${new Date().getTime()}-${fileName}`;
-                const fileRefPath = `users/${user.uid}/files/${uniqueStorageFileName}`;
-                const sRef = storageRef(storage, fileRefPath);
-                const task = uploadBytesResumable(sRef, file);
+            uploadsToQueue.push(uploadItem);
 
-                setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, task, status: 'uploading' } : u));
-            
-                task.on('state_changed',
-                    (snapshot) => {
-                        const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-                        setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, progress } : u));
-                    },
-                    (error) => {
-                        console.error("Upload failed:", error);
-                        setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'error', error: error.message } : u));
-                        reject(error);
-                    },
-                    async () => {
-                        setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'processing', progress: 100 } : u));
-                        try {
-                            const metadata = (await task).metadata;
-                            const fileDocData = {
-                                name: fileName,
-                                ownerId: user.uid,
-                                folderId: targetFolderId,
-                                sizeBytes: metadata.size,
-                                mimeType: metadata.contentType || 'application/octet-stream',
-                                storagePath: sRef.fullPath,
-                                trashedAt: null,
-                                updatedAt: serverTimestamp(),
-                            };
-
-                            if (resolution === 'replace' && existingFileDoc) {
-                                const oldFileData = existingFileDoc.data() as DbFile;
-                                const historyData: Omit<DbFileVersion, 'id'> = {
-                                    name: oldFileData.name,
-                                    ownerId: oldFileData.ownerId,
-                                    folderId: oldFileData.folderId,
-                                    sizeBytes: oldFileData.sizeBytes,
-                                    mimeType: oldFileData.mimeType,
-                                    storagePath: oldFileData.storagePath,
-                                    createdAt: oldFileData.updatedAt,
-                                };
-                                const historyColRef = collection(firestore, existingFileDoc.ref.path, 'history');
-                                await addDoc(historyColRef, historyData);
-
-                                await updateDoc(existingFileDoc.ref, fileDocData);
-                                const updatedItem: FSItem = {
-                                    id: existingFileDoc.id,
-                                    name: fileName,
-                                    type: getFileTypeFromMime(fileDocData.mimeType),
-                                    size: formatBytes(fileDocData.sizeBytes),
-                                    modified: 'Just now',
-                                    owner: 'You',
-                                    db_item: { ...oldFileData, ...fileDocData },
-                                };
-                                setItems(prev => prev.map(i => i.id === existingFileDoc!.id ? updatedItem : i));
-                                
-                            } else {
-                                const docRef = await addDoc(collection(firestore, `users/${user.uid}/files`), {
-                                   ...fileDocData,
-                                   createdAt: serverTimestamp(),
-                                });
-                                const now = new Timestamp(Date.now() / 1000, 0);
-                                const newFileItem: FSItem = {
-                                    id: docRef.id,
-                                    name: fileName,
-                                    type: getFileTypeFromMime(fileDocData.mimeType),
-                                    size: formatBytes(fileDocData.sizeBytes),
-                                    modified: 'Just now',
-                                    owner: 'You',
-                                    db_item: { ...fileDocData, id: docRef.id, createdAt: now, updatedAt: now } as DbFile,
-                                };
-                                if (targetFolderId === currentFolder.id) {
-                                    setItems((prevItems) => [...prevItems, newFileItem].sort((a, b) => a.name.localeCompare(b.name)));
-                                }
-                            }
-                            
-                            const userDocRef = doc(firestore, 'users', user.uid);
-                            updateDocumentNonBlocking(userDocRef, { storageUsedMb: increment(metadata.size / (1024 * 1024)) });
-                            setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'completed' } : u));
-                            resolve();
-                        } catch(e) {
-                           console.error("Error creating Firestore entry:", e);
-                           setUploads(prev => prev.map(u => u.id === uploadItem.id ? { ...u, status: 'error', error: 'Failed to save file.' } : u));
-                           reject(e);
-                        }
-                    }
-                );
-            });
         } catch (error) {
-            console.error(`An error occurred while processing a file, continuing with next.`, error);
-            // The loop will naturally continue to the next iteration.
-            // The specific file's state should already be set to 'error' inside the promise rejection or here.
+            console.error(`An error occurred while preparing a file for upload, skipping.`, error);
+            toast({
+              variant: 'destructive',
+              title: `Error preparing ${file.name}`,
+              description: 'This file will be skipped.',
+            });
         }
     }
-  }, [user, storage, firestore, currentFolder.id, closeDialogs, toast]);
+
+    if (uploadsToQueue.length > 0) {
+      setUploads(prev => [...prev, ...uploadsToQueue]);
+    }
+  }, [user, storage, firestore, setDialogState, closeDialogs, setUploads, toast]);
 
   const handleFilesUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
@@ -1069,27 +1116,29 @@ export function FileBrowser() {
       return folderId;
     };
     
-    // Group files by their target directory
-    const filesByDirectory: Record<string, File[]> = {};
+    const filesByDirectory: { path: string, files: File[] }[] = [];
+    const directoryMap: Record<string, File[]> = {};
+
     for (const file of Array.from(files)) {
         const relativePath = (file as any).webkitRelativePath;
         if (!relativePath) continue;
         const pathParts = relativePath.split('/');
         pathParts.pop();
         const directoryPath = pathParts.join('/');
-        if (!filesByDirectory[directoryPath]) {
-            filesByDirectory[directoryPath] = [];
+        if (!directoryMap[directoryPath]) {
+            directoryMap[directoryPath] = [];
         }
-        filesByDirectory[directoryPath].push(file);
+        directoryMap[directoryPath].push(file);
     }
+
+    const sortedDirs = Object.keys(directoryMap).sort((a,b) => a.localeCompare(b));
     
-    // Process uploads directory by directory
-    for (const directoryPath in filesByDirectory) {
+    for (const directoryPath of sortedDirs) {
         let targetFolderId = currentFolder.id;
         if (directoryPath) {
           targetFolderId = await getOrCreateFolderId(directoryPath);
         }
-        startUploads(filesByDirectory[directoryPath], targetFolderId);
+        await startUploads(directoryMap[directoryPath], targetFolderId);
     }
 
     if (folderInputRef.current) {
@@ -1546,14 +1595,15 @@ export function FileBrowser() {
         open={dialogState.fileConflict.open}
         fileName={dialogState.fileConflict.fileName}
         onOpenChange={(open) => {
-            if (!open) {
-                // Handle case where user closes dialog without making a choice (defaults to cancel)
-                dialogState.fileConflict.onConfirm?.('keep-both'); // Or some default
+            if (!open && dialogState.fileConflict.onConfirm) {
+                dialogState.fileConflict.onConfirm('keep-both'); 
                 closeDialogs();
             }
         }}
         onConfirm={(resolution) => {
-            dialogState.fileConflict.onConfirm?.(resolution);
+            if (dialogState.fileConflict.onConfirm) {
+              dialogState.fileConflict.onConfirm(resolution);
+            }
         }}
       />
     </div>
